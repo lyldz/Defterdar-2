@@ -1,0 +1,85 @@
+name: Build Defterdar Android APK
+
+on:
+  push:
+    branches: [ main ]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Run Python settings & update tests
+        run: |
+          pip install -r requirements.txt
+          python -m unittest -v test_settings.py test_updates.py
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode release keystore from GitHub Secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.DEFTERDAR_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/defterdar-release.jks"
+            echo "DEFTERDAR_KEYSTORE_PATH=${RUNNER_TEMP}/defterdar-release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Run Android unit tests and build signed Release APK
+        working-directory: android
+        env:
+          DEFTERDAR_KEYSTORE_PASS: ${{ secrets.DEFTERDAR_KEYSTORE_PASS }}
+          DEFTERDAR_KEY_ALIAS: ${{ secrets.DEFTERDAR_KEY_ALIAS }}
+          DEFTERDAR_KEY_PASS: ${{ secrets.DEFTERDAR_KEY_PASS }}
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease
+
+      - name: Clean temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/defterdar-release.jks"
+
+      - name: Prepare APK artifact
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "$TAG" != v* ]]; then TAG="v101.10"; fi
+          cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: defterdar-apk
+          path: defterdar-*.apk
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Defterdar ${{ github.ref_name }} — Açılış Çökmesi Düzeltmesi & Temiz Logo Çerçevesi"
+          body: |
+            Defterdar ${{ github.ref_name }} Acil Düzeltme:
+            - **Açılış Çökmesi Giderildi:** R8 altında açılışta çökme yaratan `WorkManager/Room` bağımlılığı kaldırılıp Android'in yerleşik `JobScheduler` (`UpdateCheckJobService`) altyapısına geçildi.
+            - **Temiz Logo Çerçevesi:** Adaptive icon ve paket kurucu dairesel maskesi içinde kenarlara taşan logo güvenli merkez oranına (`0.72`) çekildi, bulanık dış gölge temizlendi ve tüm mipmap ikonları yenilendi.
+            - **Uygulama İçi Güncelleyici:** Private repo otomatik kimlik doğrulama ve `filesDir/updates/` üzerinden kaldırmadan direkt kurulum aktif.
+          files: defterdar-*.apk
+          make_latest: true
