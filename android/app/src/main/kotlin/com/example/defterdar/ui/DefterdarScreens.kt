@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,15 +38,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.defterdar.R
-import com.example.defterdar.data.DefterdarApi
-import com.example.defterdar.data.LedgerCache
+import com.example.defterdar.data.*
 import com.example.defterdar.ui.components.DefterdarLoadingSkeleton
+import com.example.defterdar.ui.components.DefterdarPrimaryButton
 import com.example.defterdar.ui.screens.*
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.viewmodel.DefterdarViewModel
 import com.example.defterdar.update.AppReleaseInfo
 import com.example.defterdar.update.NotificationHelper
 import com.example.defterdar.update.UpdateManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -66,7 +68,6 @@ fun DefterdarApp(
         ActivityResultContracts.RequestPermission()
     ) { /* izin sonucu NotificationHelper içinde dinamik kontrol edilir */ }
 
-    // Başlangıçta kalıcı sunucu URL'sini yükle, önbelleği bağla ve oturum durumunu kontrol et
     LaunchedEffect(Unit) {
         vm.initCacheContext(context)
         val prefs = context.getSharedPreferences("defterdar_prefs", Context.MODE_PRIVATE)
@@ -77,7 +78,6 @@ fun DefterdarApp(
         vm.checkInitialAuth()
     }
 
-    // Android 13+ bildirim iznini kilit açıldıktan sonra bir kez iste
     LaunchedEffect(ui.isUnlocked) {
         if (ui.isUnlocked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val prefs = context.getSharedPreferences("defterdar_prefs", Context.MODE_PRIVATE)
@@ -88,7 +88,6 @@ fun DefterdarApp(
         }
     }
 
-    // Güncelleme bildirimine tıklanarak açıldıysa çekmeceyi göster
     LaunchedEffect(openUpdateSignal) {
         if (openUpdateSignal > 0) {
             vm.checkForUpdates(force = true)
@@ -96,7 +95,6 @@ fun DefterdarApp(
         }
     }
 
-    // Otomatik kilit (autoLockMinutes) için yaşam döngüsü gözlemcisi
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
@@ -110,17 +108,83 @@ fun DefterdarApp(
     }
 
     fun showFeedback(msg: String) {
-        // Ağ çağrısı sonrası arka plan iş parçacığından çağrılabiliyor; Snackbar durumu yalnızca ana iş parçacığında değişsin.
-        scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+        scope.launch(Dispatchers.Main) {
             snackbarHostState.currentSnackbarData?.dismiss()
             snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
         }
     }
 
+    fun showFeedbackWithUndo(msg: String, onUndo: suspend () -> Boolean) {
+        scope.launch(Dispatchers.Main) {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = msg,
+                actionLabel = "Geri Al",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                val restored = onUndo()
+                if (restored) {
+                    vm.refreshLedger()
+                    snackbarHostState.showSnackbar("Kayıt geri alındı.", duration = SnackbarDuration.Short)
+                } else {
+                    snackbarHostState.showSnackbar("Kayıt geri alınamadı.", duration = SnackbarDuration.Short)
+                }
+            }
+        }
+    }
+
     suspend fun editRecord(path: String, body: Map<String, Any>): Boolean {
         val ok = DefterdarApi.updateRecord(path, org.json.JSONObject(body))
-        if (ok) { showFeedback("Kayıt güncellendi."); vm.refreshLedger() }
+        if (ok) {
+            showFeedback("Kayıt güncellendi.")
+            vm.refreshLedger()
+        }
         return ok
+    }
+
+    suspend fun updateExpenseItem(
+        id: String,
+        date: String,
+        merchant: String,
+        name: String,
+        cat: String,
+        qty: Double,
+        total: Double,
+        expScope: String,
+        payment: String
+    ): Boolean {
+        val ok = DefterdarApi.updateExpense(id, date, merchant, name, cat, qty, total, expScope, payment)
+        if (ok) {
+            showFeedback("Harcama güncellendi.")
+            vm.refreshLedger()
+        } else {
+            showFeedback("Harcama güncellenemedi.")
+        }
+        return ok
+    }
+
+    fun deleteExpenseWithUndo(item: ExpenseItem) {
+        scope.launch {
+            if (DefterdarApi.deleteExpense(item.id)) {
+                vm.refreshLedger()
+                showFeedbackWithUndo("Harcama silindi.") {
+                    DefterdarApi.addExpense(
+                        date = item.date.ifBlank { todayIso() },
+                        merchant = item.merchant.ifBlank { "Genel" },
+                        itemName = item.itemName,
+                        category = item.category,
+                        amount = item.totalPrice,
+                        scope = item.expenseScope,
+                        paymentMethod = item.paymentMethod,
+                        isTasOcagi = item.isTasOcagi,
+                        notes = item.notes
+                    )
+                }
+            } else {
+                showFeedback("Harcama silinemedi.")
+            }
+        }
     }
 
     if (ui.isCheckingAuth) {
@@ -140,7 +204,6 @@ fun DefterdarApp(
         return
     }
 
-    // Sistem geri tuşu: Bakiye dışındaki bir sekmedeyken ana sekmeye dön
     BackHandler(enabled = ui.activeTab != 0) {
         vm.selectTab(0)
     }
@@ -177,14 +240,18 @@ fun DefterdarApp(
                             } else {
                                 Surface(
                                     onClick = { if (ui.snapshot.availableCycles.isNotEmpty()) showCycleSheet = true },
+                                    enabled = ui.snapshot.availableCycles.isNotEmpty(),
                                     shape = RoundedCornerShape(999.dp),
                                     color = DefterdarColors.SurfaceSubtle,
-                                    border = BorderStroke(1.dp, DefterdarColors.BorderHairline)
+                                    border = BorderStroke(1.dp, DefterdarColors.BorderHairline),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("cycle_selector_button")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
                                         Text(
                                             text = ui.snapshot.cycleLabel.ifBlank { "Defterdar" },
@@ -208,7 +275,12 @@ fun DefterdarApp(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { vm.togglePrivacy() }) {
+                        IconButton(
+                            onClick = { vm.togglePrivacy() },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("privacy_toggle_button")
+                        ) {
                             Icon(
                                 painter = painterResource(id = if (ui.privacyMode) R.drawable.ic_eye_off else R.drawable.ic_eye_open),
                                 contentDescription = if (ui.privacyMode) "Tutarları Göster" else "Tutarları Gizle",
@@ -216,7 +288,12 @@ fun DefterdarApp(
                                 modifier = Modifier.size(21.dp)
                             )
                         }
-                        IconButton(onClick = { vm.selectTab(if (ui.activeTab == 5) 0 else 5) }) {
+                        IconButton(
+                            onClick = { vm.selectTab(if (ui.activeTab == 5) 0 else 5) },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("settings_button")
+                        ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_settings_gear),
                                 contentDescription = "Ayarlar",
@@ -224,7 +301,12 @@ fun DefterdarApp(
                                 modifier = Modifier.size(21.dp)
                             )
                         }
-                        IconButton(onClick = { vm.lockNow() }) {
+                        IconButton(
+                            onClick = { vm.lockNow() },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("lock_button")
+                        ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_lock_closed),
                                 contentDescription = "Kilitle",
@@ -245,26 +327,28 @@ fun DefterdarApp(
                     tonalElevation = 0.dp
                 ) {
                     val items = listOf(
-                        R.drawable.ic_nav_wallet to "Bakiye",
-                        R.drawable.ic_nav_receipt to "Harcamalar",
-                        R.drawable.ic_nav_add to "Ekle",
-                        R.drawable.ic_nav_bills to "Faturalar",
-                        R.drawable.ic_nav_debts to "Borçlar"
+                        Triple(R.drawable.ic_nav_wallet, "Bakiye", "nav_bakiye"),
+                        Triple(R.drawable.ic_nav_receipt, "Harcamalar", "nav_harcamalar"),
+                        Triple(R.drawable.ic_nav_add, "Ekle", "nav_ekle"),
+                        Triple(R.drawable.ic_nav_bills, "Faturalar", "nav_faturalar"),
+                        Triple(R.drawable.ic_nav_debts, "Borçlar", "nav_borclar")
                     )
-                    items.forEachIndexed { index, (iconRes, label) ->
+                    items.forEachIndexed { index, (iconRes, label, tag) ->
                         val isSel = ui.activeTab == index
                         val isCenterAdd = index == 2
                         NavigationBarItem(
                             selected = isSel,
                             onClick = { vm.selectTab(index) },
+                            modifier = Modifier.testTag(tag),
                             icon = {
                                 if (isCenterAdd) {
                                     Surface(
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = if (isSel) DefterdarColors.BrandNavy else DefterdarColors.BrandNavyDark
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (isSel) DefterdarColors.BrandNavy else DefterdarColors.BrandNavyDark,
+                                        shadowElevation = if (isSel) 2.dp else 1.dp
                                     ) {
                                         Box(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
@@ -309,7 +393,6 @@ fun DefterdarApp(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            // Çevrimdışı önbellek bandı (Ağ yokken son başarılı veri gösterilir)
             if (ui.isOfflinePreview) {
                 val savedStr = LedgerCache.formatSavedTime(ui.offlineCachedAtMs)
                 Surface(
@@ -319,7 +402,7 @@ fun DefterdarApp(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -330,14 +413,16 @@ fun DefterdarApp(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { vm.refreshLedger() }) {
+                        TextButton(
+                            onClick = { vm.refreshLedger() },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
                             Text("Yenile", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DefterdarColors.GoldDark)
                         }
                     }
                 }
             }
 
-            // Ağ hatası bandı (Tekrar Dene aksiyonu ile)
             ui.errorMessage?.let { err ->
                 Surface(
                     color = DefterdarColors.CoralSoft,
@@ -346,7 +431,7 @@ fun DefterdarApp(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -357,7 +442,10 @@ fun DefterdarApp(
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f)
                         )
-                        TextButton(onClick = { vm.refreshLedger() }) {
+                        TextButton(
+                            onClick = { vm.refreshLedger() },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
                             Text("Tekrar Dene", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DefterdarColors.CoralDark)
                         }
                     }
@@ -380,7 +468,10 @@ fun DefterdarApp(
                                 isRefreshing = ui.isRefreshing,
                                 onRefresh = { vm.refreshLedger(isPullRefresh = true) },
                                 onOpenExpensesWithScope = { vm.openExpensesWithScope(it) },
+                                onOpenExpensesWithGroup = { vm.openExpensesWithGroup(it) },
+                                onOpenExpensesWithQuery = { vm.openExpensesWithQuery(it) },
                                 onGoTab = { vm.selectTab(it) },
+                                onOpenEntryMode = { vm.openEntryWithMode(it) },
                                 onApplyRecurring = { id, amount, date ->
                                     val ok = DefterdarApi.applyRecurring(id, amount, date)
                                     if (ok) { showFeedback("Tekrarlayan işlem eklendi."); vm.refreshLedger() }
@@ -401,196 +492,220 @@ fun DefterdarApp(
                                 onOpenUpdate = { showUpdateSheet = true }
                             )
 
-                        1 -> ExpensesScreen(
-                            snapshot = ui.snapshot,
-                            privacyMode = ui.privacyMode,
-                            initialScopeFilter = ui.initialExpenseScopeFilter,
-                            isRefreshing = ui.isRefreshing,
-                            onRefresh = { vm.refreshLedger(isPullRefresh = true) },
-                            onToggleScope = { id ->
-                                scope.launch {
-                                    if (DefterdarApi.toggleExpenseScope(id)) {
+                            1 -> ExpensesScreen(
+                                snapshot = ui.snapshot,
+                                privacyMode = ui.privacyMode,
+                                initialScopeFilter = ui.initialExpenseScopeFilter,
+                                initialGroupFilter = ui.initialExpenseGroupFilter,
+                                initialSearchQuery = ui.initialExpenseSearchQuery,
+                                filterNonce = ui.expenseFilterNonce,
+                                isRefreshing = ui.isRefreshing,
+                                onRefresh = { vm.refreshLedger(isPullRefresh = true) },
+                                onToggleScope = { id ->
+                                    val ok = DefterdarApi.toggleExpenseScope(id)
+                                    if (ok) {
                                         showFeedback("Ortak / Şahsi kapsamı güncellendi.")
                                         vm.refreshLedger()
                                     } else {
                                         showFeedback("Bu kalem kilitli veya değiştirilemedi.")
                                     }
-                                }
-                            },
-                            onUpdateExpense = { id, date, merchant, name, cat, qty, total, expScope, payment ->
-                                val ok = DefterdarApi.updateExpense(id, date, merchant, name, cat, qty, total, expScope, payment)
-                                if (ok) {
-                                    showFeedback("Harcama güncellendi.")
+                                    ok
+                                },
+                                onUpdateExpense = { id, date, merchant, name, cat, qty, total, expScope, payment ->
+                                    updateExpenseItem(id, date, merchant, name, cat, qty, total, expScope, payment)
+                                },
+                                onDelete = { item -> deleteExpenseWithUndo(item) },
+                                onGoEntry = { vm.openEntryWithMode(0) }
+                            )
+
+                            2 -> EntryScreen(
+                                snapshot = ui.snapshot,
+                                initialMode = ui.initialEntryMode,
+                                modeNonce = ui.entryModeNonce,
+                                onSaved = { msg ->
+                                    showFeedback(msg)
                                     vm.refreshLedger()
-                                } else {
-                                    showFeedback("Harcama güncellenemedi.")
                                 }
-                                ok
-                            },
-                            onDelete = { id ->
-                                scope.launch {
-                                    if (DefterdarApi.deleteExpense(id)) {
-                                        showFeedback("Harcama silindi.")
-                                        vm.refreshLedger()
-                                    } else {
-                                        showFeedback("Harcama silinemedi.")
-                                    }
-                                }
-                            },
-                            onGoEntry = { vm.openEntryWithMode(1) }
-                        )
+                            )
 
-                        2 -> EntryScreen(
-                            snapshot = ui.snapshot,
-                            initialMode = ui.initialEntryMode,
-                            onSaved = { msg ->
-                                showFeedback(msg)
-                                vm.refreshLedger()
-                            }
-                        )
-
-                        3 -> BillsScreen(
-                            snapshot = ui.snapshot,
-                            privacyMode = ui.privacyMode,
-                            isRefreshing = ui.isRefreshing,
-                            onRefresh = { vm.refreshLedger(isPullRefresh = true) },
-                            onPayAidat = { id ->
-                                scope.launch {
-                                    if (DefterdarApi.markAidatPaid(id)) {
+                            3 -> BillsScreen(
+                                snapshot = ui.snapshot,
+                                privacyMode = ui.privacyMode,
+                                isRefreshing = ui.isRefreshing,
+                                onRefresh = { vm.refreshLedger(isPullRefresh = true) },
+                                onPayAidat = { id ->
+                                    val ok = DefterdarApi.markAidatPaid(id)
+                                    if (ok) {
                                         showFeedback("Aidat ödendi olarak işlendi.")
                                         vm.refreshLedger()
                                     } else {
                                         showFeedback("Aidat ödenemedi.")
                                     }
-                                }
-                            },
-                            onDeleteAidat = { id ->
-                                scope.launch {
-                                    if (DefterdarApi.deleteAidat(id)) {
-                                        showFeedback("Aidat kaydı silindi.")
-                                        vm.refreshLedger()
-                                    } else {
-                                        showFeedback("Aidat kaydı silinemedi.")
+                                    ok
+                                },
+                                onDeleteAidat = { aidat ->
+                                    scope.launch {
+                                        if (DefterdarApi.deleteAidat(aidat.id)) {
+                                            vm.refreshLedger()
+                                            val restoreKey = aidat.monthKey.ifBlank { currentMonthIso() }
+                                            showFeedbackWithUndo("Aidat kaydı silindi.") {
+                                                DefterdarApi.addAidatMonth(restoreKey, aidat.amount, aidat.status, aidat.notes)
+                                            }
+                                        } else {
+                                            showFeedback("Aidat kaydı silinemedi.")
+                                        }
                                     }
-                                }
-                            },
-                            onAddBillClick = { vm.openEntryWithMode(2) },
-                            onEditRecord = { path, body -> editRecord(path, body) }
-                        )
+                                },
+                                onUpdateBill = { id, date, merchant, name, cat, qty, total, expScope, payment ->
+                                    updateExpenseItem(id, date, merchant, name, cat, qty, total, expScope, payment)
+                                },
+                                onDeleteBill = { bill -> deleteExpenseWithUndo(bill) },
+                                onAddBillClick = { vm.openEntryWithMode(2) },
+                                onEditRecord = { path, body -> editRecord(path, body) }
+                            )
 
-                        4 -> DebtsScreen(
-                            snapshot = ui.snapshot,
-                            privacyMode = ui.privacyMode,
-                            isRefreshing = ui.isRefreshing,
-                            onRefresh = { vm.refreshLedger(isPullRefresh = true) },
-                            onPayHandDebt = { id, amt, dt ->
-                                val ok = DefterdarApi.payHandDebt(id, amt, dt)
-                                if (ok) { showFeedback("Borç ödemesi işlendi."); vm.refreshLedger() }
-                                ok
-                            },
-                            onDeleteHandDebt = { id ->
-                                scope.launch {
-                                    if (DefterdarApi.deleteHandDebt(id)) {
-                                        showFeedback("Borç kaydı silindi.")
-                                        vm.refreshLedger()
-                                    } else {
-                                        showFeedback("Borç kaydı silinemedi.")
+                            4 -> DebtsScreen(
+                                snapshot = ui.snapshot,
+                                privacyMode = ui.privacyMode,
+                                isRefreshing = ui.isRefreshing,
+                                onRefresh = { vm.refreshLedger(isPullRefresh = true) },
+                                onPayHandDebt = { id, amt, dt ->
+                                    val ok = DefterdarApi.payHandDebt(id, amt, dt)
+                                    if (ok) { showFeedback("Borç ödemesi işlendi."); vm.refreshLedger() }
+                                    ok
+                                },
+                                onDeleteHandDebt = { debt ->
+                                    scope.launch {
+                                        if (DefterdarApi.deleteHandDebt(debt.id)) {
+                                            vm.refreshLedger()
+                                            showFeedbackWithUndo("Borç kaydı silindi.") {
+                                                DefterdarApi.addHandDebt(
+                                                    subtab = debt.subtab,
+                                                    creditor = debt.creditor,
+                                                    assetType = debt.assetType,
+                                                    amount = debt.remainingAmount.coerceAtLeast(debt.originalAmount),
+                                                    borrowDate = debt.borrowDate.ifBlank { todayIso() },
+                                                    notes = debt.notes
+                                                )
+                                            }
+                                        } else {
+                                            showFeedback("Borç kaydı silinemedi.")
+                                        }
                                     }
-                                }
-                            },
-                            onPayCreditCard = { id, amt, dt ->
-                                val ok = DefterdarApi.payCreditCard(id, amt, dt)
-                                if (ok) { showFeedback("Kart ödemesi işlendi."); vm.refreshLedger() }
-                                ok
-                            },
-                            onDeleteCreditCard = { id ->
-                                scope.launch {
-                                    if (DefterdarApi.deleteCreditCard(id)) {
-                                        showFeedback("Kart borcu silindi.")
-                                        vm.refreshLedger()
-                                    } else {
-                                        showFeedback("Kart borcu silinemedi.")
+                                },
+                                onPayCreditCard = { id, amt, dt ->
+                                    val ok = DefterdarApi.payCreditCard(id, amt, dt)
+                                    if (ok) { showFeedback("Kart ödemesi işlendi."); vm.refreshLedger() }
+                                    ok
+                                },
+                                onDeleteCreditCard = { card ->
+                                    scope.launch {
+                                        if (DefterdarApi.deleteCreditCard(card.id)) {
+                                            vm.refreshLedger()
+                                            showFeedbackWithUndo("Kart borcu silindi.") {
+                                                DefterdarApi.addCreditCard(
+                                                    bankName = card.bankName,
+                                                    cardName = card.cardName,
+                                                    statementDebt = card.remainingDebt.coerceAtLeast(card.statementDebt),
+                                                    minPayment = card.minPayment,
+                                                    dueDate = card.dueDate
+                                                )
+                                            }
+                                        } else {
+                                            showFeedback("Kart borcu silinemedi.")
+                                        }
                                     }
-                                }
-                            },
-                            onDeleteIncome = { id ->
-                                scope.launch {
-                                    if (DefterdarApi.deleteIncome(id)) {
-                                        showFeedback("Gelir kaydı silindi.")
-                                        vm.refreshLedger()
-                                    } else {
-                                        showFeedback("Gelir kaydı silinemedi.")
+                                },
+                                onDeleteIncome = { inc ->
+                                    scope.launch {
+                                        if (DefterdarApi.deleteIncome(inc.id)) {
+                                            vm.refreshLedger()
+                                            showFeedbackWithUndo("Gelir kaydı silindi.") {
+                                                DefterdarApi.addIncome(
+                                                    date = inc.date.ifBlank { todayIso() },
+                                                    category = inc.category,
+                                                    title = inc.title,
+                                                    amount = inc.amount
+                                                )
+                                            }
+                                        } else {
+                                            showFeedback("Gelir kaydı silinemedi.")
+                                        }
                                     }
-                                }
-                            },
-                            onDeleteDeduction = { id ->
-                                scope.launch {
-                                    if (DefterdarApi.deleteBankDeduction(id)) {
-                                        showFeedback("Banka kesintisi silindi.")
-                                        vm.refreshLedger()
-                                    } else {
-                                        showFeedback("Banka kesintisi silinemedi.")
+                                },
+                                onDeleteDeduction = { ded ->
+                                    scope.launch {
+                                        if (DefterdarApi.deleteBankDeduction(ded.id)) {
+                                            vm.refreshLedger()
+                                            showFeedbackWithUndo("Banka kesintisi silindi.") {
+                                                DefterdarApi.addBankDeduction(
+                                                    date = ded.date.ifBlank { todayIso() },
+                                                    category = ded.category,
+                                                    bankName = ded.bankName,
+                                                    title = ded.title,
+                                                    amount = ded.amount
+                                                )
+                                            }
+                                        } else {
+                                            showFeedback("Banka kesintisi silinemedi.")
+                                        }
                                     }
+                                },
+                                onUpdateGoldPrices = { g24, g22, cey, yar, tam, cum, usd, eur ->
+                                    val ok = DefterdarApi.updateGoldPrices(g24, g22, cey, yar, tam, cum, usd, eur)
+                                    if (ok) { showFeedback("Altın & döviz kurları güncellendi."); vm.refreshLedger() }
+                                    ok
+                                },
+                                onAddDebtClick = { vm.openEntryWithMode(4) },
+                                onEditRecord = { path, body -> editRecord(path, body) },
+                                onAddSettlement = { cycleStart, amount, notes ->
+                                    val ok = DefterdarApi.addSettlement(cycleStart = cycleStart, amount = amount, notes = notes)
+                                    if (ok) {
+                                        showFeedback("Mahsuplaşma kaydı eklendi.")
+                                        vm.refreshLedger()
+                                    }
+                                    ok
                                 }
-                            },
-                            onUpdateGoldPrices = { g24, g22, cey, yar, tam, cum, usd, eur ->
-                                val ok = DefterdarApi.updateGoldPrices(g24, g22, cey, yar, tam, cum, usd, eur)
-                                if (ok) { showFeedback("Altın & döviz kurları güncellendi."); vm.refreshLedger() }
-                                ok
-                            },
-                            onAddDebtClick = { vm.openEntryWithMode(4) },
-                            onEditRecord = { path, body -> editRecord(path, body) },
-                            onAddSettlement = { cycleStart, amount, notes ->
-                                val ok = DefterdarApi.addSettlement(cycleStart = cycleStart, amount = amount, notes = notes)
-                                if (ok) {
-                                    showFeedback("Mahsuplaşma kaydı eklendi.")
-                                    vm.refreshLedger()
-                                }
-                                ok
-                            }
-                        )
+                            )
 
-                        5 -> SettingsScreen(
-                            initial = ui.snapshot.settings,
-                            onSave = { updated ->
-                                scope.launch {
-                                    if (DefterdarApi.updateSettings(updated)) {
+                            5 -> SettingsScreen(
+                                initial = ui.snapshot.settings,
+                                onSave = { updated ->
+                                    val ok = DefterdarApi.updateSettings(updated)
+                                    if (ok) {
                                         showFeedback("Ayarlar kaydedildi.")
                                         vm.refreshLedger()
                                     } else {
                                         showFeedback("Ayarlar kaydedilemedi.")
                                     }
-                                }
-                            },
-                            onAddCategory = { grp, name ->
-                                scope.launch {
-                                    if (DefterdarApi.addCategory(grp, name)) {
+                                    ok
+                                },
+                                onAddCategory = { grp, name ->
+                                    val ok = DefterdarApi.addCategory(grp, name)
+                                    if (ok) {
                                         showFeedback("\"$name\" kategorisi eklendi.")
                                         vm.refreshLedger()
                                     } else {
                                         showFeedback("Kategori eklenemedi.")
                                     }
-                                }
-                            },
-                            onSyncGitHub = {
-                                scope.launch {
+                                    ok
+                                },
+                                onSyncGitHub = {
                                     val res = DefterdarApi.syncGitHub()
                                     res.onSuccess { showFeedback(it) }
                                         .onFailure { showFeedback(it.message ?: "GitHub yedeği başarısız.") }
-                                }
-                            },
-                            onReset = {
-                                scope.launch {
-                                    if (DefterdarApi.resetSettings()) {
+                                },
+                                onReset = {
+                                    val ok = DefterdarApi.resetSettings()
+                                    if (ok) {
                                         showFeedback("Ayarlar varsayılanlara sıfırlandı.")
                                         vm.refreshLedger()
                                     } else {
                                         showFeedback("Sıfırlama başarısız.")
                                     }
-                                }
-                            },
-                            onExport = {
-                                scope.launch {
+                                    ok
+                                },
+                                onExport = {
                                     val res = DefterdarApi.exportSettingsJson()
                                     res.onSuccess { jsonText ->
                                         val share = Intent(Intent.ACTION_SEND).apply {
@@ -602,42 +717,54 @@ fun DefterdarApp(
                                     }.onFailure { err ->
                                         Toast.makeText(context, err.message ?: "Hata", Toast.LENGTH_SHORT).show()
                                     }
-                                }
-                            },
-                            onImport = { rawJson ->
-                                scope.launch {
-                                    if (DefterdarApi.importSettingsJson(rawJson)) {
+                                },
+                                onImport = { rawJson ->
+                                    val ok = DefterdarApi.importSettingsJson(rawJson)
+                                    if (ok) {
                                         showFeedback("Ayarlar içe aktarıldı.")
                                         vm.refreshLedger()
                                     } else {
                                         showFeedback("Geçersiz JSON dosyası.")
                                     }
-                                }
-                            },
-                            availableUpdate = ui.availableUpdate,
-                            isCheckingUpdate = ui.isCheckingUpdate,
-                            onCheckUpdate = {
-                                vm.checkForUpdates(
-                                    force = true,
-                                    onFound = { showUpdateSheet = true },
-                                    onMessage = { msg -> showFeedback(msg) }
-                                )
-                            },
-                            onOpenUpdate = { showUpdateSheet = true },
-                            snapshot = ui.snapshot,
-                            onRefreshLedger = { vm.refreshLedger() },
-                            onFeedback = { showFeedback(it) }
-                        )
+                                    ok
+                                },
+                                availableUpdate = ui.availableUpdate,
+                                isCheckingUpdate = ui.isCheckingUpdate,
+                                onCheckUpdate = {
+                                    vm.checkForUpdates(
+                                        force = true,
+                                        onFound = { showUpdateSheet = true },
+                                        onMessage = { msg -> showFeedback(msg) }
+                                    )
+                                },
+                                onOpenUpdate = { showUpdateSheet = true },
+                                snapshot = ui.snapshot,
+                                onRefreshLedger = { vm.refreshLedger() },
+                                onFeedback = { showFeedback(it) }
+                            )
                         }
                     }
                 }
-                // Bildirim üstte: alttaki Kaydet/Sil düğmelerini kapatıp dokunuşu yutmasın
-                SnackbarHost(snackbarHostState, modifier = Modifier.align(Alignment.TopCenter))
+
+                // Sakin arduvaz bildirim + Geri Al (Undo) aksiyonu (üstte: alt butonları kapatmaz)
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) { data ->
+                    Snackbar(
+                        snackbarData = data,
+                        containerColor = DefterdarColors.BrandNavyDark,
+                        contentColor = Color.White,
+                        actionColor = Color(0xFF6EE7B7),
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
             }
         }
     }
 
-    // Dönem Seçici BottomSheet
     if (showCycleSheet) {
         ModalBottomSheet(
             onDismissRequest = { showCycleSheet = false },
@@ -664,10 +791,12 @@ fun DefterdarApp(
                             shape = RoundedCornerShape(12.dp),
                             color = if (isCurrent) DefterdarColors.BrandNavySoft else DefterdarColors.SurfaceSubtle,
                             border = BorderStroke(1.dp, if (isCurrent) DefterdarColors.BrandNavyBorder else Color.Transparent),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -688,7 +817,6 @@ fun DefterdarApp(
         }
     }
 
-    // Güncelleme Detay ve İndirme Çekmecesi
     val pendingUpdate = ui.availableUpdate
     if (showUpdateSheet && pendingUpdate != null) {
         UpdateAvailableSheet(
@@ -799,12 +927,16 @@ private fun UpdateAvailableSheet(
                 Text(errorText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DefterdarColors.Coral)
             }
 
-            Button(
+            DefterdarPrimaryButton(
+                text = "İndir ve Kur",
+                loadingText = "İndiriliyor...",
+                isLoading = isDownloading,
+                containerColor = DefterdarColors.Emerald,
                 onClick = {
                     if (!UpdateManager.canRequestPackageInstalls(context)) {
                         onFeedback("Önce Defterdar için uygulama yükleme iznini açın.")
                         UpdateManager.openInstallPermissionSettings(context)
-                        return@Button
+                        return@DefterdarPrimaryButton
                     }
                     scope.launch {
                         isDownloading = true
@@ -825,18 +957,8 @@ private fun UpdateAvailableSheet(
                         }
                     }
                 },
-                enabled = !isDownloading,
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Text(
-                    if (isDownloading) "İndiriliyor..." else "İndir ve Kur",
-                    fontWeight = FontWeight.Bold
-                )
-            }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }

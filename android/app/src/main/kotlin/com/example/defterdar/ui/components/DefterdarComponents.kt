@@ -9,38 +9,38 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.defterdar.R
 import com.example.defterdar.ui.isValidIsoDate
+import com.example.defterdar.ui.theme.DefterdarColors
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.defterdar.ui.theme.DefterdarColors
 
 /**
- * Standart Defterdar kart yüzeyi: temiz beyaz zemin, ince 1dp kenarlık ve yumuşak köşeler.
+ * Standart Defterdar kart yüzeyi: sakin beyaz zemin, ince 1dp kenarlık ve dengeli iç boşluk.
  */
 @Composable
 fun DefterdarCard(
@@ -59,7 +59,7 @@ fun DefterdarCard(
             shape = shape,
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 1.dp
+            shadowElevation = 0.5.dp
         ) {
             Column(modifier = Modifier.padding(16.dp), content = content)
         }
@@ -69,7 +69,7 @@ fun DefterdarCard(
             shape = shape,
             color = containerColor,
             border = BorderStroke(1.dp, borderColor),
-            shadowElevation = 1.dp
+            shadowElevation = 0.5.dp
         ) {
             Column(modifier = Modifier.padding(16.dp), content = content)
         }
@@ -77,7 +77,7 @@ fun DefterdarCard(
 }
 
 /**
- * Sade bölüm başlığı ve isteğe bağlı sağ aksiyon etiketi.
+ * Sade bölüm başlığı ve 48dp erişilebilir dokunma alanına sahip sağ aksiyon etiketi.
  */
 @Composable
 fun SectionHeader(
@@ -95,16 +95,18 @@ fun SectionHeader(
             text = title,
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
-            color = DefterdarColors.InkPrimary
+            color = DefterdarColors.InkPrimary,
+            modifier = Modifier.weight(1f)
         )
         if (actionText != null && onActionClick != null) {
             TextButton(
                 onClick = onActionClick,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                modifier = Modifier.heightIn(min = 48.dp)
             ) {
                 Text(
                     text = actionText,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = DefterdarColors.BrandNavy
                 )
@@ -139,7 +141,46 @@ fun StatusPill(
     }
 }
 
-/** Takvim düğmeli tarih alanı (YYYY-AA-GG); elle yazmak da serbest. */
+/**
+ * Yükleniyor göstergeli standart birincil aksiyon butonu (min 48dp yükseklik, net disabled/loading durumu).
+ */
+@Composable
+fun DefterdarPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isLoading: Boolean = false,
+    loadingText: String = "Kaydediliyor...",
+    containerColor: Color = DefterdarColors.BrandNavyDark
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled && !isLoading,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = Color.White,
+            disabledContainerColor = DefterdarColors.SurfaceSubtle,
+            disabledContentColor = DefterdarColors.InkMuted
+        ),
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        if (isLoading) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(16.dp),
+                strokeWidth = 2.dp,
+                color = DefterdarColors.InkSecondary
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(loadingText, fontWeight = FontWeight.SemiBold)
+        } else {
+            Text(text, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+/** Takvim düğmeli tarih alanı (YYYY-AA-GG); elle yazmak da serbest, anlık format doğrulamalı. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DateField(
@@ -149,13 +190,26 @@ fun DateField(
     modifier: Modifier = Modifier
 ) {
     var showPicker by remember { mutableStateOf(false) }
+    val hasFormatError = value.isNotBlank() && !isValidIsoDate(value)
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         label = { Text(label) },
+        isError = hasFormatError,
+        supportingText = if (hasFormatError) {
+            { Text("YYYY-AA-GG formatında olmalı", fontSize = 11.sp) }
+        } else null,
         trailingIcon = {
-            IconButton(onClick = { showPicker = true }) {
-                Icon(painter = painterResource(id = R.drawable.ic_calendar), contentDescription = "Takvim", modifier = Modifier.size(18.dp))
+            IconButton(
+                onClick = { showPicker = true },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_calendar),
+                    contentDescription = "Takvimden Tarih Seç",
+                    tint = DefterdarColors.InkSecondary,
+                    modifier = Modifier.size(19.dp)
+                )
             }
         },
         singleLine = true,
@@ -169,7 +223,11 @@ fun DateField(
             confirmButton = {
                 TextButton(onClick = {
                     state.selectedDateMillis?.let {
-                        onValueChange(SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(it)))
+                        onValueChange(
+                            SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                                .apply { timeZone = TimeZone.getTimeZone("UTC") }
+                                .format(Date(it))
+                        )
                     }
                     showPicker = false
                 }) { Text("Seç", fontWeight = FontWeight.Bold) }
@@ -179,7 +237,7 @@ fun DateField(
     }
 }
 
-/** Aramalı kategori seçici; sık kullanılanlar üstte. */
+/** Aramalı kategori seçici; sık kullanılanlar üstte, 48dp erişilebilir satırlar. */
 @Composable
 fun CategoryPickerDialog(
     categories: List<String>,
@@ -198,46 +256,113 @@ fun CategoryPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = DefterdarColors.SurfaceCard,
-        title = { Text("Kategori Seçin", fontWeight = FontWeight.Bold) },
+        title = { Text("Kategori Seçin", fontWeight = FontWeight.Bold, color = DefterdarColors.InkPrimary) },
         text = {
             Column {
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    placeholder = { Text("Kategori ara...") },
+                    placeholder = { Text("Kategori ara...", fontSize = 13.sp) },
+                    leadingIcon = {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_search),
+                            contentDescription = null,
+                            tint = DefterdarColors.InkMuted,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            IconButton(onClick = { query = "" }, modifier = Modifier.size(48.dp)) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_close),
+                                    contentDescription = "Temizle",
+                                    tint = DefterdarColors.InkSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
-                LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
-                    items(shown) { c ->
-                        TextButton(onClick = { onPick(c) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(
-                                c,
-                                color = if (c == selected) DefterdarColors.BrandNavy else DefterdarColors.InkPrimary,
-                                fontWeight = if (c == selected) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f)
-                            )
-                            val n = usage[c] ?: 0
-                            if (n > 0) Text("$n", fontSize = 11.sp, color = DefterdarColors.InkMuted)
+                if (shown.isEmpty()) {
+                    Text(
+                        "Eşleşen kategori bulunamadı.",
+                        fontSize = 13.sp,
+                        color = DefterdarColors.InkMuted,
+                        modifier = Modifier.padding(vertical = 16.dp)
+                    )
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 320.dp)) {
+                        items(shown) { c ->
+                            val isSel = c == selected
+                            Surface(
+                                onClick = { onPick(c) },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSel) DefterdarColors.BrandNavySoft else Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        c,
+                                        color = if (isSel) DefterdarColors.BrandNavy else DefterdarColors.InkPrimary,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        fontSize = 14.sp,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    val n = usage[c] ?: 0
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (n > 0) {
+                                            Text("$n", fontSize = 11.sp, color = DefterdarColors.InkMuted)
+                                        }
+                                        if (isSel) {
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.ic_check),
+                                                contentDescription = "Seçili",
+                                                tint = DefterdarColors.BrandNavy,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat") } }
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Kapat", fontWeight = FontWeight.SemiBold) } }
     )
 }
 
 /** Tek tip düzenleme alanı tanımı (EditRecordSheet için). */
-data class EditField(val key: String, val label: String, val initial: String, val kind: EditKind = EditKind.TEXT)
+data class EditField(
+    val key: String,
+    val label: String,
+    val initial: String,
+    val kind: EditKind = EditKind.TEXT,
+    val required: Boolean = false
+)
 
 enum class EditKind { TEXT, MONEY, DATE }
 
 /**
  * Gelir, kesinti, kart, borç ve aidat için ortak düzenleme sayfası.
- * onSave sunucuya gönderilecek alanları (anahtar -> değer) alır, başarı durumunu döndürür.
+ * Canlı alan doğrulaması ile geçersiz girişlerde kaydet tuşu pasif kalır.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -247,11 +372,45 @@ fun EditRecordSheet(
     onDismiss: () -> Unit,
     onSave: suspend (Map<String, Any>) -> Boolean
 ) {
-    val values = remember { mutableStateMapOf<String, String>().apply { fields.forEach { put(it.key, it.initial) } } }
+    val values = remember(fields) { mutableStateMapOf<String, String>().apply { fields.forEach { put(it.key, it.initial) } } }
     var err by remember { mutableStateOf("") }
     var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    ModalBottomSheet(onDismissRequest = { if (!saving) onDismiss() }, containerColor = DefterdarColors.SurfaceCard) {
+
+    val validationHint = remember(fields, values.toMap()) {
+        var hint: String? = null
+        for (f in fields) {
+            val v = values[f.key].orEmpty().trim()
+            when (f.kind) {
+                EditKind.MONEY -> {
+                    val d = v.replace(",", ".").toDoubleOrNull()
+                    if (d == null || d < 0.0) {
+                        hint = "${f.label}: geçerli bir tutar girin."
+                        break
+                    }
+                }
+                EditKind.DATE -> {
+                    if (v.isNotEmpty() && !isValidIsoDate(v)) {
+                        hint = "${f.label}: YYYY-AA-GG formatında olmalı."
+                        break
+                    }
+                }
+                EditKind.TEXT -> {
+                    if (f.required && v.isBlank()) {
+                        hint = "${f.label} boş bırakılamaz."
+                        break
+                    }
+                }
+            }
+        }
+        hint
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!saving) onDismiss() },
+        containerColor = DefterdarColors.SurfaceCard,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -263,21 +422,33 @@ fun EditRecordSheet(
         ) {
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, color = DefterdarColors.InkPrimary)
             fields.forEach { f ->
+                val raw = values[f.key].orEmpty()
                 when (f.kind) {
-                    EditKind.DATE -> DateField(values[f.key].orEmpty(), { values[f.key] = it; err = "" }, f.label)
-                    else -> OutlinedTextField(
-                        value = values[f.key].orEmpty(),
-                        onValueChange = { values[f.key] = it; err = "" },
-                        label = { Text(f.label) },
-                        keyboardOptions = if (f.kind == EditKind.MONEY) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    EditKind.DATE -> DateField(raw, { values[f.key] = it; err = "" }, f.label)
+                    else -> {
+                        val isMoneyErr = f.kind == EditKind.MONEY && raw.isNotBlank() &&
+                            (raw.trim().replace(",", ".").toDoubleOrNull()?.let { it < 0.0 } ?: true)
+                        OutlinedTextField(
+                            value = raw,
+                            onValueChange = { values[f.key] = it; err = "" },
+                            label = { Text(f.label) },
+                            isError = isMoneyErr || (f.required && raw.isBlank()),
+                            keyboardOptions = if (f.kind == EditKind.MONEY) KeyboardOptions(keyboardType = KeyboardType.Decimal) else KeyboardOptions.Default,
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
-            if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Button(
+            val displayError = err.ifBlank { validationHint.orEmpty() }
+            if (displayError.isNotEmpty()) {
+                Text(displayError, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            }
+            DefterdarPrimaryButton(
+                text = "Değişiklikleri Kaydet",
+                isLoading = saving,
+                enabled = validationHint == null,
                 onClick = {
                     val out = mutableMapOf<String, Any>()
                     for (f in fields) {
@@ -285,11 +456,11 @@ fun EditRecordSheet(
                         when (f.kind) {
                             EditKind.MONEY -> {
                                 val d = v.replace(",", ".").toDoubleOrNull()
-                                if (d == null || d < 0.0) { err = "${f.label}: geçerli bir tutar girin."; return@Button }
+                                if (d == null || d < 0.0) { err = "${f.label}: geçerli bir tutar girin."; return@DefterdarPrimaryButton }
                                 out[f.key] = d
                             }
                             EditKind.DATE -> {
-                                if (v.isNotEmpty() && !isValidIsoDate(v)) { err = "${f.label}: YYYY-AA-GG formatında olmalı."; return@Button }
+                                if (v.isNotEmpty() && !isValidIsoDate(v)) { err = "${f.label}: YYYY-AA-GG formatında olmalı."; return@DefterdarPrimaryButton }
                                 if (v.isNotEmpty()) out[f.key] = v
                             }
                             EditKind.TEXT -> out[f.key] = v
@@ -302,17 +473,14 @@ fun EditRecordSheet(
                         if (ok) onDismiss() else err = "Kaydedilemedi. Bağlantıyı kontrol edin."
                     }
                 },
-                enabled = !saving,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) { Text(if (saving) "Kaydediliyor..." else "Değişiklikleri Kaydet", fontWeight = FontWeight.Bold) }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
 
 /**
- * Kategori adına göre anlamsal pastel dairesel rozet (Market, Fatura, Ulaşım, Sağlık vb. ilk bakışta ayrışır).
+ * Kategori adına göre anlamsal pastel dairesel rozet.
  */
 @Composable
 fun CategoryBadge(
@@ -355,7 +523,7 @@ fun CategoryBadge(
     ) {
         Text(
             text = tag,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             fontWeight = FontWeight.ExtraBold,
             color = fg,
             maxLines = 1
@@ -364,7 +532,7 @@ fun CategoryBadge(
 }
 
 /**
- * Fintech tarzı animasyonlu Shimmer Skeleton yükleme iskeleti.
+ * Sakin Fintech tarzı animasyonlu Shimmer Skeleton yükleme iskeleti.
  */
 @Composable
 fun DefterdarLoadingSkeleton(modifier: Modifier = Modifier) {
@@ -381,7 +549,7 @@ fun DefterdarLoadingSkeleton(modifier: Modifier = Modifier) {
     val brush = Brush.linearGradient(
         colors = listOf(
             DefterdarColors.SurfaceSubtle,
-            Color(0xFFE2E8F0),
+            DefterdarColors.BorderHairline,
             DefterdarColors.SurfaceSubtle
         ),
         start = Offset(translate - 260f, 0f),
@@ -394,24 +562,22 @@ fun DefterdarLoadingSkeleton(modifier: Modifier = Modifier) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero bakiye kart iskeleti
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(178.dp)
+                .height(184.dp)
                 .clip(RoundedCornerShape(22.dp))
                 .background(brush)
         )
-        // 2x2 özet iskeleti
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(16.dp)).background(brush))
-            Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(16.dp)).background(brush))
+            Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(14.dp)).background(brush))
+            Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(14.dp)).background(brush))
+            Box(Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(14.dp)).background(brush))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(16.dp)).background(brush))
-            Box(Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(16.dp)).background(brush))
+            Box(Modifier.weight(1f).height(88.dp).clip(RoundedCornerShape(16.dp)).background(brush))
+            Box(Modifier.weight(1f).height(88.dp).clip(RoundedCornerShape(16.dp)).background(brush))
         }
-        // Son işlemler kart iskeleti
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -421,4 +587,3 @@ fun DefterdarLoadingSkeleton(modifier: Modifier = Modifier) {
         )
     }
 }
-

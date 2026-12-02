@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -25,9 +26,9 @@ import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.BudgetCard
 import com.example.defterdar.ui.components.CategoryBadge
 import com.example.defterdar.ui.components.CategoryDonutCard
-import com.example.defterdar.ui.components.RecurringCard
 import com.example.defterdar.ui.components.DailySpendCard
 import com.example.defterdar.ui.components.DefterdarCard
+import com.example.defterdar.ui.components.RecurringCard
 import com.example.defterdar.ui.components.SectionHeader
 import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.formatMoney
@@ -45,7 +46,10 @@ fun OverviewScreen(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onOpenExpensesWithScope: (String) -> Unit,
+    onOpenExpensesWithGroup: (String) -> Unit,
+    onOpenExpensesWithQuery: (String) -> Unit,
     onGoTab: (Int) -> Unit,
+    onOpenEntryMode: (Int) -> Unit,
     onApplyRecurring: suspend (String, Double, String) -> Boolean,
     onDeleteRecurring: suspend (String) -> Boolean,
     onSaveBudgets: suspend (Map<String, Double>) -> Boolean,
@@ -65,7 +69,7 @@ fun OverviewScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            // 0. YENİ SÜRÜM BİLDİRİM BANDI (Güncelleme varsa görünür)
+            // 0. YENİ SÜRÜM BİLDİRİM BANDI
             if (availableUpdate != null) {
                 item {
                     Surface(
@@ -73,7 +77,9 @@ fun OverviewScreen(
                         shape = RoundedCornerShape(16.dp),
                         color = DefterdarColors.EmeraldSoft,
                         border = BorderStroke(1.dp, DefterdarColors.EmeraldBorder),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -87,7 +93,7 @@ fun OverviewScreen(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(32.dp)
+                                        .size(34.dp)
                                         .clip(CircleShape)
                                         .background(DefterdarColors.Emerald),
                                     contentAlignment = Alignment.Center
@@ -123,20 +129,20 @@ fun OverviewScreen(
                 }
             }
 
-            // 1. HERO BAKİYE KARTI (Çok katmanlı Lacivert-Zümrüt Fintech Gradient)
+            // 1. SAKİN ARDUVAZ HERO BAKİYE KARTI
             item {
                 val heroGradient = Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFF0B132B),
-                        Color(0xFF162A63),
-                        Color(0xFF0F3D4C)
+                        Color(0xFF142033),
+                        Color(0xFF1C304E),
+                        Color(0xFF173645)
                     )
                 )
                 Surface(
                     shape = RoundedCornerShape(22.dp),
                     color = Color.Transparent,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
-                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.10f)),
+                    shadowElevation = 4.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -176,7 +182,7 @@ fun OverviewScreen(
 
                         Text(
                             text = formatMoney(snapshot.walletBalance, privacyMode, cur),
-                            style = moneyStyle(30, FontWeight.ExtraBold),
+                            style = moneyStyle(32, FontWeight.ExtraBold),
                             color = Color.White
                         )
 
@@ -191,13 +197,13 @@ fun OverviewScreen(
                                     Text(
                                         text = "Dönem ritmi • $elapsedDays / $totalDays. gün",
                                         fontSize = 11.sp,
-                                        color = Color(0xFF94A3B8)
+                                        color = Color(0xFFA8B5C7)
                                     )
                                     Text(
                                         text = if (remaining > 0) "$remaining gün kaldı" else "Dönem sonu",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF6EE7B7)
+                                        color = Color(0xFF86EFAC)
                                     )
                                 }
                                 LinearProgressIndicator(
@@ -206,8 +212,8 @@ fun OverviewScreen(
                                         .fillMaxWidth()
                                         .height(5.dp)
                                         .clip(RoundedCornerShape(999.dp)),
-                                    color = Color(0xFF10B981),
-                                    trackColor = Color.White.copy(alpha = 0.12f),
+                                    color = Color(0xFF34D399),
+                                    trackColor = Color.White.copy(alpha = 0.14f),
                                     drawStopIndicator = {}
                                 )
                             }
@@ -220,15 +226,15 @@ fun OverviewScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             HeroMetricCol(
-                                label = "Hesaba Giren",
+                                label = "Toplam Gelir",
                                 value = formatMoney(snapshot.walletInflow, privacyMode, cur),
-                                valueColor = Color(0xFF6EE7B7),
+                                valueColor = Color(0xFF86EFAC),
                                 modifier = Modifier.weight(1f)
                             )
                             HeroMetricCol(
-                                label = "Nakit Çıkan",
+                                label = "Nakit Gider",
                                 value = formatMoney(snapshot.walletOutflow, privacyMode, cur),
-                                valueColor = Color(0xFFFCA5A5),
+                                valueColor = Color(0xFFF5B7AE),
                                 modifier = Modifier.weight(1f)
                             )
                             HeroMetricCol(
@@ -242,7 +248,43 @@ fun OverviewScreen(
                 }
             }
 
-            // 2. DÖNEM BAŞI KAPANIS BANDI (Yalnızca aktifse görünür)
+            // 1.5. HIZLI İŞLEM KISAYOLLARI (2–3 dokunuşta yeni işlem)
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickActionTile(
+                        label = "Gider Ekle",
+                        iconRes = R.drawable.ic_expense,
+                        bgColor = DefterdarColors.CoralSoft,
+                        accentColor = DefterdarColors.Coral,
+                        testTag = "quick_add_expense",
+                        onClick = { onOpenEntryMode(0) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionTile(
+                        label = "Gelir Ekle",
+                        iconRes = R.drawable.ic_income,
+                        bgColor = DefterdarColors.EmeraldSoft,
+                        accentColor = DefterdarColors.Emerald,
+                        testTag = "quick_add_income",
+                        onClick = { onOpenEntryMode(3) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    QuickActionTile(
+                        label = "Fiş Tara",
+                        iconRes = R.drawable.ic_camera,
+                        bgColor = DefterdarColors.BrandNavySoft,
+                        accentColor = DefterdarColors.BrandNavy,
+                        testTag = "quick_scan_receipt",
+                        onClick = { onOpenEntryMode(1) },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            // 2. DÖNEM BAŞI KAPANIŞ BANDI
             if (snapshot.showMorningClosingBanner && snapshot.previousClosing != null) {
                 val prev = snapshot.previousClosing
                 item {
@@ -284,10 +326,12 @@ fun OverviewScreen(
                         shape = RoundedCornerShape(14.dp),
                         color = DefterdarColors.GoldSoft,
                         border = BorderStroke(1.dp, DefterdarColors.GoldBorder),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -320,15 +364,7 @@ fun OverviewScreen(
                 }
             }
 
-            // Tekrarlayanlar ve bütçe limitleri
-            item { RecurringCard(snapshot.recurring, privacyMode, cur, onApplyRecurring, onDeleteRecurring) }
-            item { BudgetCard(snapshot.groups, privacyMode, cur, onSaveBudgets) }
-
-            // Grafikler: kategori dağılımı + günlük harcama (seçili dönem)
-            item { CategoryDonutCard(snapshot.groups, privacyMode, cur) }
-            item { DailySpendCard(snapshot.dailyTotals, privacyMode, cur) }
-
-            // 4. DÖNEM DENGESİ (2x2 Sade Beyaz Kartlar)
+            // 4. DÖNEM ÖZETİ (2x2 Sade Beyaz Kartlar — İlk bakışta okunabilir)
             item {
                 SectionHeader(title = "Dönem Özeti")
             }
@@ -381,7 +417,22 @@ fun OverviewScreen(
                 }
             }
 
-            // 5. MARKET ETİKETLERİ & POŞET ÖZETİ
+            // 5. PLANLAMA: TEKRARLAYANLAR VE BÜTÇE LİMİTLERİ
+            item { RecurringCard(snapshot.recurring, privacyMode, cur, onApplyRecurring, onDeleteRecurring) }
+            item { BudgetCard(snapshot.groups, privacyMode, cur, onSaveBudgets) }
+
+            // 6. GRAFİKLER (Tıklanabilir Kategori Dağılımı + Günlük Harcama)
+            item {
+                CategoryDonutCard(
+                    groups = snapshot.groups,
+                    privacyMode = privacyMode,
+                    currency = cur,
+                    onCategoryClick = { groupId -> onOpenExpensesWithGroup(groupId) }
+                )
+            }
+            item { DailySpendCard(snapshot.dailyTotals, privacyMode, cur) }
+
+            // 7. MARKET ETİKETLERİ & POŞET ÖZETİ (Tıklanabilir filtre)
             item {
                 DefterdarCard {
                     Row(
@@ -404,7 +455,7 @@ fun OverviewScreen(
                         }
                     }
 
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(10.dp))
 
                     val topTags = snapshot.merchantTags.filter { it.second > 0.0 }.take(6)
                     if (topTags.isEmpty()) {
@@ -415,10 +466,17 @@ fun OverviewScreen(
                         )
                     } else {
                         val maxTagVal = topTags.maxOf { it.second }.coerceAtLeast(1.0)
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             topTags.forEach { (tag, total) ->
                                 val ratio = (total / maxTagVal).toFloat().coerceIn(0.06f, 1f)
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onOpenExpensesWithQuery(tag.removePrefix("#")) }
+                                        .padding(horizontal = 4.dp, vertical = 8.dp)
+                                ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -430,11 +488,22 @@ fun OverviewScreen(
                                             fontWeight = FontWeight.SemiBold,
                                             color = DefterdarColors.InkPrimary
                                         )
-                                        Text(
-                                            text = formatMoney(total, privacyMode, cur),
-                                            style = moneyStyle(13, FontWeight.Bold),
-                                            color = DefterdarColors.InkPrimary
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Text(
+                                                text = formatMoney(total, privacyMode, cur),
+                                                style = moneyStyle(13, FontWeight.Bold),
+                                                color = DefterdarColors.InkPrimary
+                                            )
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.ic_chevron_right),
+                                                contentDescription = null,
+                                                tint = DefterdarColors.InkMuted,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     }
                                     Box(
                                         modifier = Modifier
@@ -458,7 +527,7 @@ fun OverviewScreen(
                 }
             }
 
-            // 6. SON İŞLEMLER (Sade Önizleme + Tümünü Gör)
+            // 8. SON İŞLEMLER
             item {
                 val recent = snapshot.expenses.take(4)
                 DefterdarCard {
@@ -467,7 +536,7 @@ fun OverviewScreen(
                         actionText = if (snapshot.expenses.isNotEmpty()) "Tümünü Gör" else null,
                         onActionClick = { onOpenExpensesWithScope("") }
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     if (recent.isEmpty()) {
                         Text(
                             text = "Henüz kayıtlı harcama bulunmuyor.",
@@ -475,14 +544,16 @@ fun OverviewScreen(
                             color = DefterdarColors.InkMuted
                         )
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             recent.forEachIndexed { idx, item ->
                                 val isSahsi = item.expenseScope == "sahsi"
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onOpenExpensesWithScope("") }
-                                        .padding(vertical = 2.dp),
+                                        .heightIn(min = 52.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onOpenExpensesWithQuery(item.itemName) }
+                                        .padding(horizontal = 4.dp, vertical = 6.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -493,7 +564,7 @@ fun OverviewScreen(
                                     ) {
                                         CategoryBadge(
                                             category = item.category.ifBlank { item.itemName },
-                                            size = 34.dp
+                                            size = 36.dp
                                         )
                                         Column {
                                             Text(
@@ -513,6 +584,7 @@ fun OverviewScreen(
                                             )
                                         }
                                     }
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = formatMoney(item.totalPrice, privacyMode, cur),
                                         style = moneyStyle(13, FontWeight.Bold),
@@ -532,6 +604,58 @@ fun OverviewScreen(
 }
 
 @Composable
+private fun QuickActionTile(
+    label: String,
+    iconRes: Int,
+    bgColor: Color,
+    accentColor: Color,
+    testTag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(14.dp),
+        color = DefterdarColors.SurfaceCard,
+        border = BorderStroke(1.dp, DefterdarColors.BorderHairline),
+        shadowElevation = 0.5.dp,
+        modifier = modifier
+            .heightIn(min = 52.dp)
+            .testTag(testTag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(bgColor),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Spacer(Modifier.width(7.dp))
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = DefterdarColors.InkPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun HeroMetricCol(
     label: String,
     value: String,
@@ -542,7 +666,7 @@ private fun HeroMetricCol(
         Text(
             text = label,
             fontSize = 11.sp,
-            color = Color(0xFF94A3B8),
+            color = Color(0xFFA8B5C7),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

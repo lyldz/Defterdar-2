@@ -1,6 +1,6 @@
 # Defterdar — Proje Rehberi & Mimari Dokümantasyonu
 
-> **Son Güncelleme:** 2026-12-01 • **Aktif Sürüm:** `v101.10` (`versionCode = 10110`) • **Ana Dal:** `main` • **Yedek Dalı:** `backup/pre-redesign-v100.06`
+> **Son Güncelleme:** 2026-12-01 • **Aktif Sürüm:** `v101.11` (`versionCode = 10111`) • **Ana Dal:** `main` • **Yedek Dalı:** `backup/pre-redesign-v100.06`
 
 ---
 
@@ -45,16 +45,16 @@
 | `MainActivity.kt` | Edge-to-edge + `SystemBarStyle.light` (karanlık modlu cihazlarda üst/alt sistem ikon kontrastı) ve `DefterdarTheme`. |
 | `data/DefterdarApi.kt` | Tüm backend modelleri (`LedgerSnapshot`, `ExpenseItem`, `AidatItem`, `HandDebtItem`, `CreditCardItem`, `IncomeItem`, `BankDeductionItem`, `TasOcagiRecord`, `MonthlyBillGroup`, `AppSettings` vb.) ve `HttpURLConnection` REST istemcisi. |
 | `ui/viewmodel/DefterdarViewModel.kt` | Yaşam döngüsüne dayanıklı MVVM state yönetimi, açılış auth kontrolü, `privacyModeDefault`, `autoLockMinutes`, dönem seçimi ve pull-to-refresh. |
-| `ui/DefterdarScreens.kt` | Ana uygulama kabuğu (`DefterdarApp`), sade beyaz `TopAppBar` + Dönem Seçici BottomSheet, 5 sekmeli `NavigationBar`, `BackHandler`, ağ hata bandı ve `SnackbarHost`. |
-| `ui/screens/PinLockScreen.kt` | Modern Fintech Aydınlık PIN ekranı, animasyonlu PIN noktaları, dairesel tuş takımı, kaydırılabilir yatay mod uyumu ve kalıcı Sunucu Bağlantısı çekmecesi. |
-| `ui/screens/OverviewScreen.kt` | Derin lacivert Hero bakiye kartı, dönem başı kapanış özeti, sakin dikkat şeridi, 2x2 dönem özeti, market ilerleme çubukları, poşet özeti ve son işlemler. |
-| `ui/screens/ExpensesScreen.kt` | Fiş bazlı akordeon gruplama, arama, Kapsam/Fotoğraflı Fişler/Kategori filtreleri, `EditExpenseBottomSheet` (`DatePickerDialog`, validasyon, çift tıklama koruması), `confirmBeforeDelete` onaylı silme ve yüksek çözünürlüklü güvenli `ReceiptPhotoDialog`. |
-| `ui/screens/EntryScreen.kt` | 5 modlu veri giriş merkezi: Fiş/PDF OCR (satır silme, kart/nakit, `image_filename` bağlantısı), Manuel Harcama (`DatePickerDialog`, `+1 Poşet`), Fatura & Aidat, Maaş/Ek Gelir/Kesinti, Elden/Altın Borcu & Kredi Kartı. |
-| `ui/screens/BillsScreen.kt` | Ödenmemiş aidat özeti, aidat ödeme + onaylı silme, ay ay açılır Ev & Vodafone fatura dökümü. |
-| `ui/screens/DebtsScreen.kt` | Canlı 8'li Altın/Döviz kur şeridi & güncelleme çekmecesi, ilerleme çubuklu Elden/Altın ve Kredi Kartı kartları, tek tıkla Öde + onaylı Sil, Taş Ocağı & Maaş/Kesinti alt sekmesi. |
-| `ui/screens/SettingsScreen.kt` | 4 gruplu ayar kartları, URL doğrulamalı sunucu ayarı, yeni kategori ekleme, Private GitHub yedekleme, JSON dışa/içe aktarma ve varsayılanlara sıfırlama. |
-| `ui/components/DefterdarComponents.kt` & `ui/Formatters.kt` | Ortak UI bileşenleri (`DefterdarCard`, `SectionHeader`, `StatusPill`) ve para/tarih/URL doğrulayıcıları. |
-| `ui/theme/{Color,Type,Theme}.kt` | Merkezi Modern Fintech Aydınlık renk token'ları ve `tabular-nums` para tipografisi. |
+| `ui/DefterdarScreens.kt` | Ana uygulama kabuğu (`DefterdarApp`), sade beyaz `TopAppBar` + Dönem Seçici BottomSheet, merkez vurgulu 5 sekmeli `NavigationBar`, `BackHandler`, ağ hata bandı ve silme sonrası **Geri Al (Undo)** destekli `SnackbarHost`. |
+| `ui/screens/PinLockScreen.kt` | Sakin Arduvaz Aydınlık PIN ekranı, animasyonlu PIN noktaları, dairesel tuş takımı, kaydırılabilir yatay mod uyumu ve canlı URL doğrulamalı kalıcı Sunucu Bağlantısı çekmecesi. |
+| `ui/screens/OverviewScreen.kt` | Mat arduvaz Hero bakiye kartı (Net Bakiye + Gelir/Gider/Kart üçlüsü), hızlı işlem şeridi (`Gider Ekle`, `Gelir Ekle`, `Fiş Tara`), 2x2 dönem özeti, tıklanabilir kategori dağılımı/günlük harcama grafikleri, açılır-kapanır bütçe/tekrarlayan kartları, tıklanabilir market etiketleri ve son işlemler. |
+| `ui/screens/ExpensesScreen.kt` | Fiş bazlı akordeon gruplama, arama, aktif filtre toplamı + *"Filtreleri Temizle"* sıfırlama, Kapsam/Fotoğraflı Fişler/Kategori filtreleri, kapsam değiştirme yükleniyor göstergesi, `EditExpenseBottomSheet` (`DatePickerDialog`, validasyon, çift tıklama koruması), `confirmBeforeDelete` onaylı + **Geri Al** destekli silme ve güvenli `ReceiptPhotoDialog`. |
+| `ui/screens/EntryScreen.kt` | 2–3 dokunuşluk Hızlı Harcama varsayılanlı (`mode=0`) 5 modlu veri giriş merkezi: Hızlı Harcama (hızlı tutar/kategori çipleri, `DateField`, form sıfırlama), Fiş/PDF OCR (48dp satır silme, kart/nakit, `image_filename`), Fatura & Aidat (ayrı tekrarlayan durumları), Maaş/Ek Gelir/Kesinti ve Elden/Altın Borcu & Kredi Kartı. |
+| `ui/screens/BillsScreen.kt` | Ödenmemiş aidat özeti, yükleniyor korumalı aidat ödeme + onaylı/Geri Al destekli silme, ay ay açılır ve satır bazında düzenlenip silinebilen Ev & Vodafone fatura dökümü. |
+| `ui/screens/DebtsScreen.kt` | Canlı 8'li Altın/Döviz kur şeridi & güncelleme çekmecesi, 48dp erişilebilir alt sekme/aksiyon tuşları, `DateField` + canlı doğrulamalı ödeme/mahsuplaşma çekmeceleri ve onaylı/Geri Al destekli silme. |
+| `ui/screens/SettingsScreen.kt` | 5 gruplu ayar kartları, yükleniyor göstergeli ve çift tıklama korumalı tüm aksiyon butonları, URL/PIN canlı doğrulama, vektör ok ikonlu kategori sıralama/gizleme, Private GitHub yedekleme, JSON dışa/içe aktarma ve sıfırlama. |
+| `ui/components/DefterdarComponents.kt` & `ui/Formatters.kt` | Ortak UI bileşenleri (`DefterdarCard`, `DefterdarPrimaryButton`, `DateField`, `CategoryPickerDialog`, `EditRecordSheet`, `SectionHeader`, `StatusPill`) ve para/tarih/URL doğrulayıcıları. |
+| `ui/theme/{Color,Type,Theme}.kt` | Sakin kırık beyaz (`#F7F7F5`) & derin arduvaz (`#142033` / `#1E3A5F`) renk paleti, yerel `Plus Jakarta Sans` + `Inter` fontları (`res/font/`) ve `tabular-nums` para tipografisi. |
 | `src/test/.../FormattersTest.kt` | Para birimi, gizli mod maskeleme, ISO tarih, yıl-ay ve sunucu URL doğrulama birim testleri (`7/7`). |
 
 ### C. CI/CD
@@ -79,6 +79,7 @@
 - [x] **v101.07 — Görsel & UX İyileştirmeleri:** Fintech Shimmer Skeleton (`DefterdarLoadingSkeleton`), sekmeler arası `Crossfade` geçişi, Hero gradient + dönem ilerleme çubuğu, kategori rozetleri ve haptik/shake PIN ekranı.
 - [x] **v101.08 (Faz 4) — Çevrimdışı Önbellek & Sunucu Bağlantı Testi:** `LedgerCache.kt` ile ağ yokken salt-okunur *"Çevrimdışı Önizleme"* bandı; PIN ekranı ve Ayarlar'da canlı gecikme (ms) gösteren *"Bağlantıyı Test Et"* aracı.
 - [x] **v101.08 (Faz 4) — PIN & Kullanıcı Yönetimi, Mahsuplaşma, Kategori Sıralama/Gizleme:** Ayarlar'dan 1./2. kullanıcı PIN & ad güncelleme (`PUT /api/auth/settings`), Borçlar'dan Ortak Ev Mahsuplaşma (`POST /api/settlements`) ve Ayarlar'dan kategori yukarı/aşağı sıralama + gizleme (`PUT /api/categories/reorder`, `POST /api/categories/toggle-hide`).
+- [x] **Sakin UI (Calm UI) & Tam Fonksiyonel Denetim:** Kırık beyaz + derin arduvaz tema, yerel `Plus Jakarta Sans` & `Inter` tipografisi, 6 yeni tutarlı vektör ikonu, 2–3 dokunuşluk Hızlı Harcama varsayılan girişi, tüm silme işlemlerinde onay diyaloğu + **Geri Al (Undo)** Snackbar, `EditExpenseBottomSheet` kilitlenen `isSaving` hatasının giderilmesi, ay ay fatura satırlarına düzenle/sil eklenmesi, tıklanabilir grafik/market/son işlem akışları, tüm formlarda canlı validasyon + `DefterdarPrimaryButton` yükleniyor durumu ve tüm dokunma alanlarının `48dp` standardına çıkarılması.
 - [x] Kilitli/güvenli Private GitHub yedekleme (`git fetch` + `rebase --autostash`) ve kullanılmayan Web UI (`static/`) temizliği.
 - [x] Play Store sertleştirmesi: `SystemBarStyle.light`, `imePadding()`, `48dp` dokunma hedefleri, `network_security_config.xml`, `allowBackup=false`, R8/ProGuard ve ölü şablon kod temizliği.
 

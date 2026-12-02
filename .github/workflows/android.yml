@@ -1,4 +1,4 @@
-name: Build Defterdar Android APK
+name: Build Defterdar 2 Android APK
 
 on:
   push:
@@ -45,7 +45,7 @@ jobs:
             echo "DEFTERDAR_KEYSTORE_PATH=${RUNNER_TEMP}/defterdar-release.jks" >> "$GITHUB_ENV"
           fi
 
-      - name: Run Android unit tests and build signed Release APK
+      - name: Run Android unit tests and build installable APK
         working-directory: android
         env:
           DEFTERDAR_KEYSTORE_PASS: ${{ secrets.DEFTERDAR_KEYSTORE_PASS }}
@@ -53,7 +53,11 @@ jobs:
           DEFTERDAR_KEY_PASS: ${{ secrets.DEFTERDAR_KEY_PASS }}
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest assembleRelease
+          if [ -n "$DEFTERDAR_KEYSTORE_PATH" ]; then
+            ./gradlew testDebugUnitTest assembleRelease
+          else
+            ./gradlew testDebugUnitTest assembleDebug
+          fi
 
       - name: Clean temporary keystore
         if: always()
@@ -62,24 +66,29 @@ jobs:
       - name: Prepare APK artifact
         run: |
           TAG="${GITHUB_REF_NAME}"
-          if [[ "$TAG" != v* ]]; then TAG="v101.10"; fi
-          cp android/app/build/outputs/apk/release/app-release.apk "defterdar-${TAG}.apk"
+          if [[ "$TAG" != v* ]]; then TAG="v101.11"; fi
+          if [ -f "android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "defterdar2-${TAG}.apk"
+          else
+            cp android/app/build/outputs/apk/debug/app-debug.apk "defterdar2-${TAG}-debug.apk"
+          fi
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: defterdar-apk
-          path: defterdar-*.apk
+          name: defterdar2-apk
+          path: defterdar2-*.apk
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          name: "Defterdar ${{ github.ref_name }} — Açılış Çökmesi Düzeltmesi & Temiz Logo Çerçevesi"
+          name: "Defterdar 2 ${{ github.ref_name }} — Sakin Finans Arayüzü & Tam Etkileşim Denetimi"
           body: |
-            Defterdar ${{ github.ref_name }} Acil Düzeltme:
-            - **Açılış Çökmesi Giderildi:** R8 altında açılışta çökme yaratan `WorkManager/Room` bağımlılığı kaldırılıp Android'in yerleşik `JobScheduler` (`UpdateCheckJobService`) altyapısına geçildi.
-            - **Temiz Logo Çerçevesi:** Adaptive icon ve paket kurucu dairesel maskesi içinde kenarlara taşan logo güvenli merkez oranına (`0.72`) çekildi, bulanık dış gölge temizlendi ve tüm mipmap ikonları yenilendi.
-            - **Uygulama İçi Güncelleyici:** Private repo otomatik kimlik doğrulama ve `filesDir/updates/` üzerinden kaldırmadan direkt kurulum aktif.
-          files: defterdar-*.apk
+            Defterdar 2 ${{ github.ref_name }} Yenilikleri (mevcut Defterdar ile yan yana kurulabilir):
+            - **Sakin Finans Arayüzü (Calm UI):** Kırık beyaz zemin, derin arduvaz kartlar, yerel `Plus Jakarta Sans` + `Inter` tipografi ve tutarlı vektör ikon seti.
+            - **Hızlı İşlem Akışı (2–3 Dokunuş):** Alt menü merkez ekleme butonu, ana ekran hızlı kısayolları (`Gider Ekle`, `Gelir Ekle`, `Fiş Tara`) ve varsayılan Hızlı Harcama formu.
+            - **Hata Önleme & Geri Al (Undo):** Tüm silme işlemlerinde onay diyaloğu + silme sonrası tek dokunuşla **Geri Al** bildirimi, anlık form doğrulaması ve yükleniyor göstergeli butonlar.
+            - **Tam Fonksiyonel Denetim:** Ay ay fatura satırlarında düzenleme/silme, tıklanabilir kategori grafiği/market etiketleri, kilitlenen harcama düzenleme hatasının giderilmesi ve tüm dokunma alanlarının `48dp` standardına çıkarılması.
+          files: defterdar2-*.apk
           make_latest: true

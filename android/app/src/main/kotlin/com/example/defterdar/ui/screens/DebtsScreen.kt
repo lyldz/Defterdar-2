@@ -1,6 +1,5 @@
 package com.example.defterdar.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,21 +15,26 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.defterdar.R
 import com.example.defterdar.data.*
 import com.example.defterdar.ui.assetDisplayName
+import com.example.defterdar.ui.components.DateField
 import com.example.defterdar.ui.components.DefterdarCard
+import com.example.defterdar.ui.components.DefterdarPrimaryButton
 import com.example.defterdar.ui.components.EditField
 import com.example.defterdar.ui.components.EditKind
 import com.example.defterdar.ui.components.EditRecordSheet
 import com.example.defterdar.ui.components.SectionHeader
 import com.example.defterdar.ui.components.StatusPill
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.moneyStyle
 import com.example.defterdar.ui.todayIso
@@ -61,11 +65,11 @@ fun DebtsScreen(
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
     onPayHandDebt: suspend (String, Double, String) -> Boolean,
-    onDeleteHandDebt: (String) -> Unit,
+    onDeleteHandDebt: (HandDebtItem) -> Unit,
     onPayCreditCard: suspend (String, Double, String) -> Boolean,
-    onDeleteCreditCard: (String) -> Unit,
-    onDeleteIncome: (String) -> Unit,
-    onDeleteDeduction: (String) -> Unit,
+    onDeleteCreditCard: (CreditCardItem) -> Unit,
+    onDeleteIncome: (IncomeItem) -> Unit,
+    onDeleteDeduction: (BankDeductionItem) -> Unit,
     onUpdateGoldPrices: suspend (Double, Double, Double, Double, Double, Double, Double, Double) -> Boolean,
     onAddDebtClick: () -> Unit,
     onEditRecord: suspend (String, Map<String, Any>) -> Boolean,
@@ -75,7 +79,7 @@ fun DebtsScreen(
     val cur = snapshot.settings.currency
     val scope = rememberCoroutineScope()
 
-    var subTab by remember { mutableIntStateOf(0) } // 0=Elden/Altın, 1=Kartlar, 2=Taş Ocağı & Maaş
+    var subTab by remember { mutableIntStateOf(0) } // 0=Elden/Altın, 1=Kartlar, 2=Sicil & Maaş
     var showRatesSheet by remember { mutableStateOf(false) }
     var showSettlementSheet by remember { mutableStateOf(false) }
     var payTarget by remember { mutableStateOf<PayTarget?>(null) }
@@ -104,7 +108,8 @@ fun DebtsScreen(
                 DefterdarCard(
                     containerColor = DefterdarColors.GoldSoft,
                     borderColor = DefterdarColors.GoldBorder,
-                    onClick = { showRatesSheet = true }
+                    onClick = { showRatesSheet = true },
+                    modifier = Modifier.testTag("gold_rates_card")
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -145,7 +150,7 @@ fun DebtsScreen(
                 }
             }
 
-            // 2. SADE ALT SEKME SEÇİCİ
+            // 2. SADE ALT SEKME SEÇİCİ (48dp erişilebilir yükseklik)
             item {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
@@ -168,18 +173,22 @@ fun DebtsScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 color = if (sel) DefterdarColors.SurfaceCard else Color.Transparent,
                                 shadowElevation = if (sel) 1.dp else 0.dp,
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("debts_subtab_$idx")
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
-                                    modifier = Modifier.padding(vertical = 9.dp, horizontal = 6.dp)
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp)
                                 ) {
                                     Text(
                                         text = label,
                                         fontSize = 12.sp,
                                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
                                         color = if (sel) DefterdarColors.InkPrimary else DefterdarColors.InkSecondary,
-                                        maxLines = 1
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -200,7 +209,11 @@ fun DebtsScreen(
                     if (snapshot.handDebts.isEmpty()) {
                         item {
                             DefterdarCard {
-                                Text("Kayıtlı elden veya altın borcu bulunmuyor.", fontSize = 13.sp, color = DefterdarColors.InkMuted)
+                                Text(
+                                    text = "Kayıtlı elden veya altın borcu bulunmuyor.",
+                                    fontSize = 13.sp,
+                                    color = DefterdarColors.InkMuted
+                                )
                             }
                         }
                     } else {
@@ -215,7 +228,12 @@ fun DebtsScreen(
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(h.creditor, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+                                        Text(
+                                            text = h.creditor,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = DefterdarColors.InkPrimary
+                                        )
                                         Text(
                                             text = "${h.subtab} • Kalan: ${if (privacyMode) "***" else h.remainingAmount} ${assetDisplayName(h.assetType)}",
                                             fontSize = 12.sp,
@@ -225,6 +243,7 @@ fun DebtsScreen(
                                             Text(h.notes, fontSize = 11.sp, color = DefterdarColors.InkMuted)
                                         }
                                     }
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = formatMoney(h.remainingTlValue, privacyMode, cur),
                                         style = moneyStyle(15, FontWeight.ExtraBold),
@@ -249,7 +268,7 @@ fun DebtsScreen(
                                     )
                                 }
 
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -258,9 +277,13 @@ fun DebtsScreen(
                                     Text(
                                         text = "%$paidPct ödendi • ${h.borrowDate}",
                                         fontSize = 11.sp,
-                                        color = DefterdarColors.InkMuted
+                                        color = DefterdarColors.InkMuted,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         if (h.remainingAmount > 0.0) {
                                             Button(
                                                 onClick = {
@@ -273,33 +296,48 @@ fun DebtsScreen(
                                                 },
                                                 colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
                                                 shape = RoundedCornerShape(10.dp),
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                                modifier = Modifier.height(36.dp)
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp)
                                             ) {
                                                 Text("Öde", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
-                                        IconButton(onClick = { editTarget = EditTarget("Borcu Düzenle", "/api/hand-debts/${h.id}", listOf(
-                                                EditField("creditor", "Alacaklı", h.creditor),
-                                                EditField("borrowed_amount", "Borç Miktarı", plainNum(h.originalAmount), EditKind.MONEY),
-                                                EditField("borrow_date", "Alış Tarihi", h.borrowDate, EditKind.DATE),
-                                                EditField("notes", "Not", h.notes))) }, modifier = Modifier.size(36.dp)) {
-                                            Icon(painter = painterResource(id = R.drawable.ic_edit), contentDescription = "Düzenle", tint = DefterdarColors.InkSecondary, modifier = Modifier.size(17.dp))
+                                        IconButton(
+                                            onClick = {
+                                                editTarget = EditTarget(
+                                                    title = "Borcu Düzenle",
+                                                    path = "/api/hand-debts/${h.id}",
+                                                    fields = listOf(
+                                                        EditField("creditor", "Alacaklı", h.creditor, required = true),
+                                                        EditField("borrowed_amount", "Borç Miktarı", plainNum(h.originalAmount), EditKind.MONEY, required = true),
+                                                        EditField("borrow_date", "Alış Tarihi", h.borrowDate, EditKind.DATE, required = true),
+                                                        EditField("notes", "Not", h.notes)
+                                                    )
+                                                )
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.ic_edit),
+                                                contentDescription = "Borcu Düzenle",
+                                                tint = DefterdarColors.InkSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
                                         IconButton(
                                             onClick = {
                                                 confirmOrDelete(
                                                     "Borcu Sil",
                                                     "\"${h.creditor}\" borç kaydını silmek istediğinize emin misiniz?"
-                                                ) { onDeleteHandDebt(h.id) }
+                                                ) { onDeleteHandDebt(h) }
                                             },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 painter = painterResource(id = R.drawable.ic_trash),
-                                                contentDescription = "Sil",
+                                                contentDescription = "Borcu Sil",
                                                 tint = DefterdarColors.Coral,
-                                                modifier = Modifier.size(17.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
@@ -320,7 +358,11 @@ fun DebtsScreen(
                     if (snapshot.creditCards.isEmpty()) {
                         item {
                             DefterdarCard {
-                                Text("Kayıtlı kredi kartı ekstre borcu bulunmuyor.", fontSize = 13.sp, color = DefterdarColors.InkMuted)
+                                Text(
+                                    text = "Kayıtlı kredi kartı ekstre borcu bulunmuyor.",
+                                    fontSize = 13.sp,
+                                    color = DefterdarColors.InkMuted
+                                )
                             }
                         }
                     } else {
@@ -335,7 +377,12 @@ fun DebtsScreen(
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("${c.bankName} • ${c.cardName}", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+                                        Text(
+                                            text = "${c.bankName} • ${c.cardName}",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = DefterdarColors.InkPrimary
+                                        )
                                         Text(
                                             text = "Son Ödeme: ${c.dueDate.ifBlank { "Belirtilmedi" }} • Asgari: ${formatMoney(c.minPayment, privacyMode, cur)}",
                                             fontSize = 12.sp,
@@ -350,6 +397,7 @@ fun DebtsScreen(
                                             )
                                         }
                                     }
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = formatMoney(c.remainingDebt, privacyMode, cur),
                                         style = moneyStyle(15, FontWeight.ExtraBold),
@@ -374,14 +422,21 @@ fun DebtsScreen(
                                     )
                                 }
 
-                                Spacer(Modifier.height(10.dp))
+                                Spacer(Modifier.height(8.dp))
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("%$paidPct ödendi", fontSize = 11.sp, color = DefterdarColors.InkMuted)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "%$paidPct ödendi",
+                                        fontSize = 11.sp,
+                                        color = DefterdarColors.InkMuted
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         if (c.remainingDebt > 0.0) {
                                             Button(
                                                 onClick = {
@@ -394,34 +449,49 @@ fun DebtsScreen(
                                                 },
                                                 colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
                                                 shape = RoundedCornerShape(10.dp),
-                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                                modifier = Modifier.height(36.dp)
+                                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                                modifier = Modifier.heightIn(min = 48.dp)
                                             ) {
                                                 Text("Öde", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                             }
                                         }
-                                        IconButton(onClick = { editTarget = EditTarget("Kart Borcunu Düzenle", "/api/credit-cards/${c.id}", listOf(
-                                                EditField("bank_name", "Banka", c.bankName),
-                                                EditField("card_name", "Kart Adı / Dönem", c.cardName),
-                                                EditField("statement_debt", "Dönem Borcu", plainNum(c.statementDebt), EditKind.MONEY),
-                                                EditField("min_payment", "Asgari", plainNum(c.minPayment), EditKind.MONEY),
-                                                EditField("due_date", "Son Ödeme", c.dueDate, EditKind.DATE))) }, modifier = Modifier.size(36.dp)) {
-                                            Icon(painter = painterResource(id = R.drawable.ic_edit), contentDescription = "Düzenle", tint = DefterdarColors.InkSecondary, modifier = Modifier.size(17.dp))
+                                        IconButton(
+                                            onClick = {
+                                                editTarget = EditTarget(
+                                                    title = "Kart Borcunu Düzenle",
+                                                    path = "/api/credit-cards/${c.id}",
+                                                    fields = listOf(
+                                                        EditField("bank_name", "Banka", c.bankName, required = true),
+                                                        EditField("card_name", "Kart Adı / Dönem", c.cardName),
+                                                        EditField("statement_debt", "Dönem Borcu", plainNum(c.statementDebt), EditKind.MONEY, required = true),
+                                                        EditField("min_payment", "Asgari", plainNum(c.minPayment), EditKind.MONEY),
+                                                        EditField("due_date", "Son Ödeme", c.dueDate, EditKind.DATE)
+                                                    )
+                                                )
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(id = R.drawable.ic_edit),
+                                                contentDescription = "Kart Borcunu Düzenle",
+                                                tint = DefterdarColors.InkSecondary,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                         }
                                         IconButton(
                                             onClick = {
                                                 confirmOrDelete(
                                                     "Kart Borcunu Sil",
                                                     "\"${c.bankName} ${c.cardName}\" kaydını silmek istediğinize emin misiniz?"
-                                                ) { onDeleteCreditCard(c.id) }
+                                                ) { onDeleteCreditCard(c) }
                                             },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 painter = painterResource(id = R.drawable.ic_trash),
-                                                contentDescription = "Sil",
+                                                contentDescription = "Kart Borcunu Sil",
                                                 tint = DefterdarColors.Coral,
-                                                modifier = Modifier.size(17.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
@@ -450,8 +520,13 @@ fun DebtsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
-                                    Text("Bu Dönem Ortak Pay (1/2)", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DefterdarColors.EmeraldDark)
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Bu Dönem Ortak Pay (1/2)",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = DefterdarColors.EmeraldDark
+                                    )
                                     Text(
                                         text = "${snapshot.user2Name} → ${snapshot.user1Name}",
                                         fontSize = 11.sp,
@@ -470,7 +545,9 @@ fun DebtsScreen(
                                 Spacer(Modifier.height(8.dp))
                                 snapshot.settlements.take(5).forEach { st ->
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 3.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
@@ -508,10 +585,11 @@ fun DebtsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Column {
-                                        Text(t.merchant, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(t.merchant, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = DefterdarColors.InkPrimary)
                                         Text("${t.date} • ${t.cycleLabel} • ${t.paymentMethod}", fontSize = 11.sp, color = DefterdarColors.InkSecondary)
                                     }
+                                    Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = formatMoney(t.totalPrice, privacyMode, cur),
                                         style = moneyStyle(14, FontWeight.ExtraBold),
@@ -540,32 +618,68 @@ fun DebtsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(inc.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Text("${inc.date} • ${inc.category}", fontSize = 11.sp, color = DefterdarColors.InkSecondary)
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            text = formatMoney(inc.amount, privacyMode, cur),
-                                            style = moneyStyle(14, FontWeight.ExtraBold),
-                                            color = DefterdarColors.EmeraldDark
+                                            text = inc.title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = DefterdarColors.InkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        IconButton(onClick = { editTarget = EditTarget("Geliri Düzenle", "/api/incomes/${inc.id}", listOf(
-                                                EditField("title", "Açıklama", inc.title),
-                                                EditField("category", "Kategori", inc.category),
-                                                EditField("amount", "Tutar", plainNum(inc.amount), EditKind.MONEY),
-                                                EditField("date", "Tarih", inc.date, EditKind.DATE))) }, modifier = Modifier.size(36.dp)) {
-                                            Icon(painter = painterResource(id = R.drawable.ic_edit), contentDescription = "Düzenle", tint = DefterdarColors.InkSecondary, modifier = Modifier.size(17.dp))
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                confirmOrDelete("Geliri Sil", "\"${inc.title}\" gelir kaydını silmek istiyor musunuz?") {
-                                                    onDeleteIncome(inc.id)
-                                                }
-                                            },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(painter = painterResource(id = R.drawable.ic_trash), contentDescription = "Sil", tint = DefterdarColors.Coral, modifier = Modifier.size(16.dp))
-                                        }
+                                        Text(
+                                            text = "${inc.date} • ${inc.category}",
+                                            fontSize = 11.sp,
+                                            color = DefterdarColors.InkSecondary
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = formatMoney(inc.amount, privacyMode, cur),
+                                        style = moneyStyle(14, FontWeight.ExtraBold),
+                                        color = DefterdarColors.EmeraldDark
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            editTarget = EditTarget(
+                                                title = "Geliri Düzenle",
+                                                path = "/api/incomes/${inc.id}",
+                                                fields = listOf(
+                                                    EditField("title", "Açıklama", inc.title, required = true),
+                                                    EditField("category", "Kategori", inc.category, required = true),
+                                                    EditField("amount", "Tutar", plainNum(inc.amount), EditKind.MONEY, required = true),
+                                                    EditField("date", "Tarih", inc.date, EditKind.DATE, required = true)
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_edit),
+                                            contentDescription = "Geliri Düzenle",
+                                            tint = DefterdarColors.InkSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            confirmOrDelete("Geliri Sil", "\"${inc.title}\" gelir kaydını silmek istiyor musunuz?") {
+                                                onDeleteIncome(inc)
+                                            }
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_trash),
+                                            contentDescription = "Geliri Sil",
+                                            tint = DefterdarColors.Coral,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
@@ -590,33 +704,69 @@ fun DebtsScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(d.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Text("${d.date} • ${d.bankName} • ${d.category}", fontSize = 11.sp, color = DefterdarColors.InkSecondary)
-                                    }
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                         Text(
-                                            text = formatMoney(d.amount, privacyMode, cur),
-                                            style = moneyStyle(14, FontWeight.ExtraBold),
-                                            color = DefterdarColors.Coral
+                                            text = d.title,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp,
+                                            color = DefterdarColors.InkPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
-                                        IconButton(onClick = { editTarget = EditTarget("Kesintiyi Düzenle", "/api/bank-deductions/${d.id}", listOf(
-                                                EditField("title", "Açıklama", d.title),
-                                                EditField("category", "Kategori", d.category),
-                                                EditField("bank_name", "Banka", d.bankName),
-                                                EditField("amount", "Tutar", plainNum(d.amount), EditKind.MONEY),
-                                                EditField("date", "Tarih", d.date, EditKind.DATE))) }, modifier = Modifier.size(36.dp)) {
-                                            Icon(painter = painterResource(id = R.drawable.ic_edit), contentDescription = "Düzenle", tint = DefterdarColors.InkSecondary, modifier = Modifier.size(17.dp))
-                                        }
-                                        IconButton(
-                                            onClick = {
-                                                confirmOrDelete("Kesintiyi Sil", "\"${d.title}\" banka kesintisini silmek istiyor musunuz?") {
-                                                    onDeleteDeduction(d.id)
-                                                }
-                                            },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(painter = painterResource(id = R.drawable.ic_trash), contentDescription = "Sil", tint = DefterdarColors.Coral, modifier = Modifier.size(16.dp))
-                                        }
+                                        Text(
+                                            text = "${d.date} • ${d.bankName} • ${d.category}",
+                                            fontSize = 11.sp,
+                                            color = DefterdarColors.InkSecondary
+                                        )
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = formatMoney(d.amount, privacyMode, cur),
+                                        style = moneyStyle(14, FontWeight.ExtraBold),
+                                        color = DefterdarColors.Coral
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            editTarget = EditTarget(
+                                                title = "Kesintiyi Düzenle",
+                                                path = "/api/bank-deductions/${d.id}",
+                                                fields = listOf(
+                                                    EditField("title", "Açıklama", d.title, required = true),
+                                                    EditField("category", "Kategori", d.category, required = true),
+                                                    EditField("bank_name", "Banka", d.bankName),
+                                                    EditField("amount", "Tutar", plainNum(d.amount), EditKind.MONEY, required = true),
+                                                    EditField("date", "Tarih", d.date, EditKind.DATE, required = true)
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_edit),
+                                            contentDescription = "Kesintiyi Düzenle",
+                                            tint = DefterdarColors.InkSecondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            confirmOrDelete("Kesintiyi Sil", "\"${d.title}\" banka kesintisini silmek istiyor musunuz?") {
+                                                onDeleteDeduction(d)
+                                            }
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_trash),
+                                            contentDescription = "Kesintiyi Sil",
+                                            tint = DefterdarColors.Coral,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
@@ -627,12 +777,17 @@ fun DebtsScreen(
         }
     }
 
-    // Borç / Kart Ödeme BottomSheet
+    // Borç / Kart Ödeme BottomSheet (DateField + anlık doğrulama + yükleniyor göstergesi)
     payTarget?.let { target ->
-        var amountStr by remember { mutableStateOf("") }
-        var dateStr by remember { mutableStateOf(todayIso()) }
-        var err by remember { mutableStateOf("") }
-        var saving by remember { mutableStateOf(false) }
+        var amountStr by remember(target.id) { mutableStateOf("") }
+        var dateStr by remember(target.id) { mutableStateOf(todayIso()) }
+        var err by remember(target.id) { mutableStateOf("") }
+        var saving by remember(target.id) { mutableStateOf(false) }
+
+        val parsedAmt = amountStr.trim().replace(",", ".").toDoubleOrNull()
+        val amountInvalid = amountStr.isNotBlank() && (parsedAmt == null || parsedAmt <= 0.0)
+        val cleanDate = dateStr.ifBlank { todayIso() }.trim()
+        val canSave = !saving && (parsedAmt != null && parsedAmt > 0.0) && isValidIsoDate(cleanDate)
 
         ModalBottomSheet(
             onDismissRequest = { if (!saving) payTarget = null },
@@ -653,33 +808,38 @@ fun DebtsScreen(
                     value = amountStr,
                     onValueChange = { amountStr = it; err = "" },
                     label = { Text(target.unitLabel) },
+                    isError = amountInvalid,
+                    supportingText = if (amountInvalid) {
+                        { Text("Sıfırdan büyük geçerli bir tutar girin", fontSize = 11.sp) }
+                    } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
+                DateField(
                     value = dateStr,
                     onValueChange = { dateStr = it; err = "" },
-                    label = { Text("Ödeme Tarihi (YYYY-AA-GG)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    label = "Ödeme Tarihi (YYYY-AA-GG)"
                 )
                 if (err.isNotEmpty()) {
                     Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Button(
+                DefterdarPrimaryButton(
+                    text = "Ödemeyi İşle",
+                    loadingText = "Kaydediliyor...",
+                    isLoading = saving,
+                    enabled = canSave,
+                    containerColor = DefterdarColors.Emerald,
                     onClick = {
-                        val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                        val cleanDate = dateStr.ifBlank { todayIso() }.trim()
+                        val amt = parsedAmt ?: 0.0
                         if (amt <= 0.0) {
                             err = "Lütfen sıfırdan büyük bir tutar girin."
-                            return@Button
+                            return@DefterdarPrimaryButton
                         }
-                        if (!com.example.defterdar.ui.isValidIsoDate(cleanDate)) {
+                        if (!isValidIsoDate(cleanDate)) {
                             err = "Tarih YYYY-AA-GG formatında olmalı."
-                            return@Button
+                            return@DefterdarPrimaryButton
                         }
                         scope.launch {
                             saving = true
@@ -692,28 +852,31 @@ fun DebtsScreen(
                             if (ok) payTarget = null else err = "Ödeme kaydedilemedi."
                         }
                     },
-                    enabled = !saving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text(if (saving) "Kaydediliyor..." else "Ödemeyi İşle", fontWeight = FontWeight.Bold)
-                }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirm_payment_button")
+                )
             }
         }
     }
 
     // Altın & Döviz Kurları Güncelleme Sheet (8 Kur)
     if (showRatesSheet) {
-        var g24 by remember { mutableStateOf(snapshot.gram24.toString()) }
-        var g22 by remember { mutableStateOf(snapshot.gram22.toString()) }
-        var cey by remember { mutableStateOf(snapshot.ceyrek.toString()) }
-        var yar by remember { mutableStateOf(snapshot.yarim.toString()) }
-        var tam by remember { mutableStateOf(snapshot.tam.toString()) }
-        var cum by remember { mutableStateOf(snapshot.cumhuriyet.toString()) }
-        var usd by remember { mutableStateOf(snapshot.usd.toString()) }
-        var eur by remember { mutableStateOf(snapshot.eur.toString()) }
+        var g24 by remember { mutableStateOf(plainNum(snapshot.gram24)) }
+        var g22 by remember { mutableStateOf(plainNum(snapshot.gram22)) }
+        var cey by remember { mutableStateOf(plainNum(snapshot.ceyrek)) }
+        var yar by remember { mutableStateOf(plainNum(snapshot.yarim)) }
+        var tam by remember { mutableStateOf(plainNum(snapshot.tam)) }
+        var cum by remember { mutableStateOf(plainNum(snapshot.cumhuriyet)) }
+        var usd by remember { mutableStateOf(plainNum(snapshot.usd)) }
+        var eur by remember { mutableStateOf(plainNum(snapshot.eur)) }
+        var err by remember { mutableStateOf("") }
         var saving by remember { mutableStateOf(false) }
+
+        val allValid = listOf(g24, g22, cey, yar, tam, cum, usd, eur).all { raw ->
+            val v = raw.trim().replace(",", ".").toDoubleOrNull()
+            raw.isBlank() || (v != null && v >= 0.0)
+        }
 
         ModalBottomSheet(
             onDismissRequest = { if (!saving) showRatesSheet = false },
@@ -724,17 +887,27 @@ fun DebtsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .imePadding()
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Altın & Döviz Kurlarını Güncelle", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                RateInputRow("24A Gram", g24, { g24 = it }, "22A Bilezik", g22, { g22 = it })
-                RateInputRow("Çeyrek", cey, { cey = it }, "Yarım", yar, { yar = it })
-                RateInputRow("Tam", tam, { tam = it }, "Cumhuriyet", cum, { cum = it })
-                RateInputRow("USD ($)", usd, { usd = it }, "EUR (€)", eur, { eur = it })
+                Text("Altın & Döviz Kurlarını Güncelle", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = DefterdarColors.InkPrimary)
+                RateInputRow("24A Gram", g24, { g24 = it; err = "" }, "22A Bilezik", g22, { g22 = it; err = "" })
+                RateInputRow("Çeyrek", cey, { cey = it; err = "" }, "Yarım", yar, { yar = it; err = "" })
+                RateInputRow("Tam", tam, { tam = it; err = "" }, "Cumhuriyet", cum, { cum = it; err = "" })
+                RateInputRow("USD ($)", usd, { usd = it; err = "" }, "EUR (€)", eur, { eur = it; err = "" })
 
-                Button(
+                if (err.isNotEmpty()) {
+                    Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                DefterdarPrimaryButton(
+                    text = "Kurları Kaydet",
+                    loadingText = "Güncelleniyor...",
+                    isLoading = saving,
+                    enabled = allValid,
+                    containerColor = DefterdarColors.GoldDark,
                     onClick = {
                         scope.launch {
                             saving = true
@@ -749,25 +922,23 @@ fun DebtsScreen(
                                 eur.replace(",", ".").toDoubleOrNull() ?: snapshot.eur
                             )
                             saving = false
-                            if (ok) showRatesSheet = false
+                            if (ok) showRatesSheet = false else err = "Kurlar güncellenemedi."
                         }
                     },
-                    enabled = !saving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.GoldDark),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text(if (saving) "Güncelleniyor..." else "Kurları Kaydet", fontWeight = FontWeight.Bold)
-                }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("save_rates_button")
+                )
             }
         }
     }
 
-    // Silme Onay Diyaloğu
+    // Kayıt Düzenleme Sheet
     editTarget?.let { t ->
         EditRecordSheet(t.title, t.fields, onDismiss = { editTarget = null }) { body -> onEditRecord(t.path, body) }
     }
 
+    // Silme Onay Diyaloğu
     deleteTarget?.let { dt ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -782,10 +953,16 @@ fun DebtsScreen(
                         fn()
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Coral),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) { Text("Sil", fontWeight = FontWeight.Bold) }
             },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Vazgeç") } }
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteTarget = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("Vazgeç") }
+            }
         )
     }
 
@@ -795,6 +972,10 @@ fun DebtsScreen(
         var notesStr by remember { mutableStateOf("") }
         var err by remember { mutableStateOf("") }
         var saving by remember { mutableStateOf(false) }
+
+        val parsedAmt = amtStr.trim().replace(",", ".").toDoubleOrNull()
+        val amountInvalid = amtStr.isNotBlank() && (parsedAmt == null || parsedAmt <= 0.0)
+        val canSave = !saving && parsedAmt != null && parsedAmt > 0.0
 
         ModalBottomSheet(
             onDismissRequest = { if (!saving) showSettlementSheet = false },
@@ -811,11 +992,19 @@ fun DebtsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text("Ortak Ev Mahsuplaşma Kaydı", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = DefterdarColors.InkPrimary)
-                Text("${snapshot.user2Name} → ${snapshot.user1Name} • Dönem: ${snapshot.cycleLabel.ifBlank { snapshot.cycleStart }}", fontSize = 12.sp, color = DefterdarColors.InkSecondary)
+                Text(
+                    text = "${snapshot.user2Name} → ${snapshot.user1Name} • Dönem: ${snapshot.cycleLabel.ifBlank { snapshot.cycleStart }}",
+                    fontSize = 12.sp,
+                    color = DefterdarColors.InkSecondary
+                )
                 OutlinedTextField(
                     value = amtStr,
                     onValueChange = { amtStr = it; err = "" },
                     label = { Text("Tutar ($cur)") },
+                    isError = amountInvalid,
+                    supportingText = if (amountInvalid) {
+                        { Text("Geçerli pozitif bir tutar girin", fontSize = 11.sp) }
+                    } else null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -832,12 +1021,17 @@ fun DebtsScreen(
                 if (err.isNotEmpty()) {
                     Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
-                Button(
+                DefterdarPrimaryButton(
+                    text = "Mahsuplaşmayı Kaydet",
+                    loadingText = "Kaydediliyor...",
+                    isLoading = saving,
+                    enabled = canSave,
+                    containerColor = DefterdarColors.Emerald,
                     onClick = {
-                        val amt = amtStr.trim().replace(",", ".").toDoubleOrNull()
-                        if (amt == null || amt <= 0.0) {
+                        val amt = parsedAmt ?: 0.0
+                        if (amt <= 0.0) {
                             err = "Geçerli bir tutar girin."
-                            return@Button
+                            return@DefterdarPrimaryButton
                         }
                         scope.launch {
                             saving = true
@@ -846,13 +1040,10 @@ fun DebtsScreen(
                             if (ok) showSettlementSheet = false else err = "Mahsuplaşma kaydedilemedi."
                         }
                     },
-                    enabled = !saving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text(if (saving) "Kaydediliyor..." else "Mahsuplaşmayı Kaydet", fontWeight = FontWeight.Bold)
-                }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("save_settlement_button")
+                )
             }
         }
     }

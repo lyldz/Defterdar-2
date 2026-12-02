@@ -18,16 +18,20 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.defterdar.BuildConfig
+import com.example.defterdar.R
 import com.example.defterdar.data.AppSettings
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.LedgerSnapshot
 import com.example.defterdar.ui.components.DefterdarCard
+import com.example.defterdar.ui.components.DefterdarPrimaryButton
 import com.example.defterdar.ui.normalizeServerUrl
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.update.AppReleaseInfo
@@ -37,12 +41,12 @@ import kotlinx.coroutines.launch
 @Composable
 fun SettingsScreen(
     initial: AppSettings,
-    onSave: (AppSettings) -> Unit,
-    onAddCategory: (group: String, name: String) -> Unit,
-    onSyncGitHub: () -> Unit,
-    onReset: () -> Unit,
-    onExport: () -> Unit,
-    onImport: (String) -> Unit,
+    onSave: suspend (AppSettings) -> Boolean,
+    onAddCategory: suspend (group: String, name: String) -> Boolean,
+    onSyncGitHub: suspend () -> Unit,
+    onReset: suspend () -> Boolean,
+    onExport: suspend () -> Unit,
+    onImport: suspend (String) -> Boolean,
     availableUpdate: AppReleaseInfo? = null,
     isCheckingUpdate: Boolean = false,
     onCheckUpdate: () -> Unit = {},
@@ -73,11 +77,24 @@ fun SettingsScreen(
     var showPinSheet by remember { mutableStateOf(false) }
     var showCategorySheet by remember { mutableStateOf(false) }
 
+    var isSavingSettings by remember { mutableStateOf(false) }
+    var isAddingCategory by remember { mutableStateOf(false) }
+    var isSyncingGitHub by remember { mutableStateOf(false) }
+    var isExporting by remember { mutableStateOf(false) }
+    var isImporting by remember { mutableStateOf(false) }
+    var isResetting by remember { mutableStateOf(false) }
+
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
             try {
                 val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                if (!text.isNullOrBlank()) onImport(text)
+                if (!text.isNullOrBlank()) {
+                    scope.launch {
+                        isImporting = true
+                        onImport(text)
+                        isImporting = false
+                    }
+                }
             } catch (e: Exception) {
                 Toast.makeText(context, "Dosya okunamadı: ${e.message}", Toast.LENGTH_SHORT).show()
             }
@@ -86,18 +103,33 @@ fun SettingsScreen(
 
     if (showResetDialog) {
         AlertDialog(
-            onDismissRequest = { showResetDialog = false },
+            onDismissRequest = { if (!isResetting) showResetDialog = false },
             containerColor = DefterdarColors.SurfaceCard,
             title = { Text("Varsayılanlara Sıfırla", fontWeight = FontWeight.Bold) },
             text = { Text("Tüm sistem ayarları varsayılan değerlere dönsün mü? PIN kodlarınız ve muhasebe verileriniz korunur.") },
             confirmButton = {
-                Button(
-                    onClick = { showResetDialog = false; onReset() },
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Coral),
-                    shape = RoundedCornerShape(10.dp)
-                ) { Text("Sıfırla", fontWeight = FontWeight.Bold) }
+                DefterdarPrimaryButton(
+                    text = "Sıfırla",
+                    loadingText = "Sıfırlanıyor...",
+                    isLoading = isResetting,
+                    containerColor = DefterdarColors.Coral,
+                    onClick = {
+                        scope.launch {
+                            isResetting = true
+                            onReset()
+                            isResetting = false
+                            showResetDialog = false
+                        }
+                    }
+                )
             },
-            dismissButton = { TextButton(onClick = { showResetDialog = false }) { Text("İptal") } }
+            dismissButton = {
+                TextButton(
+                    enabled = !isResetting,
+                    onClick = { showResetDialog = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) { Text("İptal") }
+            }
         )
     }
 
@@ -109,17 +141,23 @@ fun SettingsScreen(
         // 1. GÜVENLİK & SUNUCU
         item {
             DefterdarCard {
-                Text("1. Güvenlik & Sunucu Bağlantısı", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+                Text(
+                    text = "1. Güvenlik & Sunucu Bağlantısı",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = DefterdarColors.InkPrimary
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = serverUrl,
                     onValueChange = { serverUrl = it; serverTestOk = ""; serverTestErr = "" },
                     label = { Text("Sunucu URL") },
+                    isError = serverUrl.isNotBlank() && normalizeServerUrl(serverUrl) == null,
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(
                         onClick = {
@@ -141,24 +179,40 @@ fun SettingsScreen(
                         },
                         enabled = !isTestingServer,
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("test_server_button")
                     ) {
-                        Text(if (isTestingServer) "Test ediliyor..." else "Bağlantıyı Test Et", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        if (isTestingServer) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp,
+                                color = DefterdarColors.BrandNavy
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Test ediliyor...", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        } else {
+                            Text("Bağlantıyı Test Et", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     OutlinedButton(
                         onClick = { showPinSheet = true },
                         shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("pin_users_button")
                     ) {
                         Text("PIN & Kullanıcılar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
                 if (serverTestOk.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(serverTestOk, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = DefterdarColors.EmeraldDark)
                 }
                 if (serverTestErr.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(serverTestErr, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = DefterdarColors.Coral)
                 }
                 Spacer(Modifier.height(8.dp))
@@ -199,7 +253,12 @@ fun SettingsScreen(
         // 2. MUHASEBE & DÖNEM KURALLARI
         item {
             DefterdarCard {
-                Text("2. Muhasebe & Dönem Kuralları", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+                Text(
+                    text = "2. Muhasebe & Dönem Kuralları",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = DefterdarColors.InkPrimary
+                )
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -291,7 +350,12 @@ fun SettingsScreen(
         // 3. FİŞ OCR & ARAYÜZ
         item {
             DefterdarCard {
-                Text("3. Fiş OCR & Arayüz", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+                Text(
+                    text = "3. Fiş OCR & Arayüz",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = DefterdarColors.InkPrimary
+                )
                 Spacer(Modifier.height(8.dp))
                 CleanToggleRow("Fiş Otomatik Kırpma", "Arka planı temizleyip fiş kağıdına odaklanır", s.ocrAutoCrop) { s = s.copy(ocrAutoCrop = it) }
                 CleanToggleRow("Fiş Otomatik Döndürme", "Yan çekilmiş fiş fotoğraflarını düzeltir", s.ocrAutoRotate) { s = s.copy(ocrAutoRotate = it) }
@@ -322,12 +386,17 @@ fun SettingsScreen(
 
         // KAYDET BUTONU
         item {
-            Button(
+            val validUrl = normalizeServerUrl(serverUrl)
+            DefterdarPrimaryButton(
+                text = "Tüm Ayarları Kaydet",
+                loadingText = "Kaydediliyor...",
+                isLoading = isSavingSettings,
+                enabled = validUrl != null,
+                containerColor = DefterdarColors.BrandNavyDark,
                 onClick = {
-                    val validUrl = com.example.defterdar.ui.normalizeServerUrl(serverUrl)
                     if (validUrl == null) {
                         Toast.makeText(context, "Sunucu URL http:// veya https:// ile başlamalı.", Toast.LENGTH_SHORT).show()
-                        return@Button
+                        return@DefterdarPrimaryButton
                     }
                     DefterdarApi.baseUrl = validUrl
                     prefs.edit().putString("server_url", validUrl).apply()
@@ -340,20 +409,28 @@ fun SettingsScreen(
                         ocrTargetShortEdge = (ocrEdgeStr.toIntOrNull() ?: s.ocrTargetShortEdge).coerceIn(600, 1600),
                         toastDurationMs = (toastMsStr.toIntOrNull() ?: s.toastDurationMs).coerceIn(1500, 8000)
                     )
-                    onSave(updated)
+                    scope.launch {
+                        isSavingSettings = true
+                        onSave(updated)
+                        isSavingSettings = false
+                    }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth().height(50.dp)
-            ) {
-                Text("Tüm Ayarları Kaydet", fontWeight = FontWeight.Bold)
-            }
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .testTag("save_settings_button")
+            )
         }
 
         // 4. KATEGORİ EKLE & YEDEKLEME
         item {
             DefterdarCard {
-                Text("4. Yeni Kategori & Yedekleme", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+                Text(
+                    text = "4. Yeni Kategori & Yedekleme",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    color = DefterdarColors.InkPrimary
+                )
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = newCategoryGroup == "expenses", onClick = { newCategoryGroup = "expenses" }, label = { Text("Harcama") })
@@ -370,26 +447,37 @@ fun SettingsScreen(
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.weight(1f)
                     )
-                    Button(
+                    DefterdarPrimaryButton(
+                        text = "Ekle",
+                        loadingText = "...",
+                        isLoading = isAddingCategory,
+                        enabled = newCategoryName.isNotBlank(),
+                        containerColor = DefterdarColors.BrandNavy,
                         onClick = {
-                            if (newCategoryName.isBlank()) {
-                                Toast.makeText(context, "Lütfen kategori adı girin.", Toast.LENGTH_SHORT).show()
-                            } else {
-                                onAddCategory(newCategoryGroup, newCategoryName.trim())
-                                newCategoryName = ""
+                            val trimmed = newCategoryName.trim()
+                            if (trimmed.isNotBlank()) {
+                                scope.launch {
+                                    isAddingCategory = true
+                                    val ok = onAddCategory(newCategoryGroup, trimmed)
+                                    isAddingCategory = false
+                                    if (ok) newCategoryName = ""
+                                }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavy),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.height(52.dp)
-                    ) { Text("Ekle", fontWeight = FontWeight.Bold) }
+                        modifier = Modifier
+                            .heightIn(min = 52.dp)
+                            .testTag("add_category_button")
+                    )
                 }
 
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showCategorySheet = true },
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("manage_categories_button")
                 ) {
                     Text("Kategorileri Sırala / Gizle", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
@@ -398,31 +486,70 @@ fun SettingsScreen(
                 HorizontalDivider(color = DefterdarColors.SurfaceSubtle)
                 Spacer(Modifier.height(12.dp))
 
-                Button(
-                    onClick = onSyncGitHub,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(46.dp)
-                ) {
-                    Text("Private GitHub'a Yedekle", fontWeight = FontWeight.Bold)
-                }
+                DefterdarPrimaryButton(
+                    text = "Private GitHub'a Yedekle",
+                    loadingText = "Yedekleniyor...",
+                    isLoading = isSyncingGitHub,
+                    containerColor = DefterdarColors.Emerald,
+                    onClick = {
+                        scope.launch {
+                            isSyncingGitHub = true
+                            onSyncGitHub()
+                            isSyncingGitHub = false
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sync_github_button")
+                )
 
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onExport, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
-                        Text("JSON Dışa Aktar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                isExporting = true
+                                onExport()
+                                isExporting = false
+                            }
+                        },
+                        enabled = !isExporting,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            if (isExporting) "Hazırlanıyor..." else "JSON Dışa Aktar",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
-                    OutlinedButton(onClick = { importLauncher.launch("application/json") }, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f)) {
-                        Text("JSON İçe Aktar", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(
+                        onClick = { importLauncher.launch("application/json") },
+                        enabled = !isImporting,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            if (isImporting) "Aktarılıyor..." else "JSON İçe Aktar",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
 
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { showResetDialog = true },
+                    enabled = !isResetting,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = DefterdarColors.Coral),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
                     Text("Varsayılanlara Sıfırla", fontWeight = FontWeight.Bold)
                 }
@@ -439,13 +566,13 @@ fun SettingsScreen(
                 ) {
                     Column {
                         Text(
-                            "5. Uygulama & Güncellemeler",
+                            text = "5. Uygulama & Güncellemeler",
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp,
                             color = DefterdarColors.InkPrimary
                         )
                         Text(
-                            "Yüklü sürüm: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                            text = "Yüklü sürüm: v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                             fontSize = 12.sp,
                             color = DefterdarColors.InkSecondary
                         )
@@ -461,26 +588,33 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 if (availableUpdate != null) {
-                    Button(
+                    DefterdarPrimaryButton(
+                        text = "v${availableUpdate.versionName} Güncellemesini İndir",
+                        containerColor = DefterdarColors.Emerald,
                         onClick = onOpenUpdate,
-                        colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(46.dp)
-                    ) {
-                        Text("v${availableUpdate.versionName} Güncellemesini İndir", fontWeight = FontWeight.Bold)
-                    }
+                        modifier = Modifier.fillMaxWidth()
+                    )
                     Spacer(Modifier.height(8.dp))
                 }
                 OutlinedButton(
                     onClick = onCheckUpdate,
                     enabled = !isCheckingUpdate,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
-                    Text(
-                        if (isCheckingUpdate) "Güncellemeler denetleniyor..." else "Güncellemeleri Denetle",
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    if (isCheckingUpdate) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = DefterdarColors.BrandNavy
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Güncellemeler denetleniyor...", fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Text("Güncellemeleri Denetle", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -494,6 +628,10 @@ fun SettingsScreen(
         var u2Pin by remember { mutableStateOf("") }
         var err by remember { mutableStateOf("") }
         var saving by remember { mutableStateOf(false) }
+
+        val u1PinTooShort = u1Pin.isNotEmpty() && u1Pin.length < 4
+        val u2PinTooShort = u2Enabled && u2Pin.isNotEmpty() && u2Pin.length < 4
+        val canSaveUsers = !saving && u1Name.isNotBlank() && !u1PinTooShort && (!u2Enabled || (u2Name.isNotBlank() && !u2PinTooShort))
 
         ModalBottomSheet(
             onDismissRequest = { if (!saving) showPinSheet = false },
@@ -524,6 +662,10 @@ fun SettingsScreen(
                     value = u1Pin,
                     onValueChange = { if (it.length <= 8) { u1Pin = it.filter(Char::isDigit); err = "" } },
                     label = { Text("1. Kullanıcı Yeni PIN (isteğe bağlı)") },
+                    isError = u1PinTooShort,
+                    supportingText = if (u1PinTooShort) {
+                        { Text("En az 4 rakam olmalı", fontSize = 11.sp) }
+                    } else null,
                     visualTransformation = PasswordVisualTransformation(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                     singleLine = true,
@@ -551,6 +693,10 @@ fun SettingsScreen(
                         value = u2Pin,
                         onValueChange = { if (it.length <= 8) { u2Pin = it.filter(Char::isDigit); err = "" } },
                         label = { Text("2. Kullanıcı Yeni PIN (isteğe bağlı)") },
+                        isError = u2PinTooShort,
+                        supportingText = if (u2PinTooShort) {
+                            { Text("En az 4 rakam olmalı", fontSize = 11.sp) }
+                        } else null,
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                         singleLine = true,
@@ -563,23 +709,28 @@ fun SettingsScreen(
                     Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
 
-                Button(
+                DefterdarPrimaryButton(
+                    text = "Kullanıcı Ayarlarını Kaydet",
+                    loadingText = "Kaydediliyor...",
+                    isLoading = saving,
+                    enabled = canSaveUsers,
+                    containerColor = DefterdarColors.BrandNavyDark,
                     onClick = {
-                        if (u1Pin.isNotEmpty() && u1Pin.length < 4) {
+                        if (u1PinTooShort) {
                             err = "1. Kullanıcı PIN en az 4 rakam olmalı."
-                            return@Button
+                            return@DefterdarPrimaryButton
                         }
-                        if (u2Enabled && u2Pin.isNotEmpty() && u2Pin.length < 4) {
+                        if (u2PinTooShort) {
                             err = "2. Kullanıcı PIN en az 4 rakam olmalı."
-                            return@Button
+                            return@DefterdarPrimaryButton
                         }
                         scope.launch {
                             saving = true
                             val res = DefterdarApi.updateSecurityUsers(
-                                user1Name = u1Name,
+                                user1Name = u1Name.trim(),
                                 user1NewPin = u1Pin.ifBlank { null },
                                 user2Enabled = u2Enabled,
-                                user2Name = if (u2Enabled) u2Name else null,
+                                user2Name = if (u2Enabled) u2Name.trim() else null,
                                 user2NewPin = if (u2Enabled) u2Pin.ifBlank { null } else null
                             )
                             saving = false
@@ -592,13 +743,8 @@ fun SettingsScreen(
                             }
                         }
                     },
-                    enabled = !saving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) {
-                    Text(if (saving) "Kaydediliyor..." else "Kullanıcı Ayarlarını Kaydet", fontWeight = FontWeight.Bold)
-                }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -613,6 +759,7 @@ fun SettingsScreen(
         var workingList by remember(manageGroup, baseList) { mutableStateOf(baseList) }
         var hiddenSet by remember(snapshot.hiddenCategories) { mutableStateOf(snapshot.hiddenCategories.toSet()) }
         var busy by remember { mutableStateOf(false) }
+        var sheetErr by remember { mutableStateOf("") }
 
         ModalBottomSheet(
             onDismissRequest = { if (!busy) showCategorySheet = false },
@@ -628,9 +775,13 @@ fun SettingsScreen(
             ) {
                 Text("Kategorileri Sırala / Gizle", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = DefterdarColors.InkPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = manageGroup == "expenses", onClick = { manageGroup = "expenses" }, label = { Text("Harcama") })
-                    FilterChip(selected = manageGroup == "incomes", onClick = { manageGroup = "incomes" }, label = { Text("Gelir") })
-                    FilterChip(selected = manageGroup == "bank_deductions", onClick = { manageGroup = "bank_deductions" }, label = { Text("Kesinti") })
+                    FilterChip(selected = manageGroup == "expenses", onClick = { manageGroup = "expenses"; sheetErr = "" }, label = { Text("Harcama") })
+                    FilterChip(selected = manageGroup == "incomes", onClick = { manageGroup = "incomes"; sheetErr = "" }, label = { Text("Gelir") })
+                    FilterChip(selected = manageGroup == "bank_deductions", onClick = { manageGroup = "bank_deductions"; sheetErr = "" }, label = { Text("Kesinti") })
+                }
+
+                if (sheetErr.isNotEmpty()) {
+                    Text(sheetErr, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 }
 
                 LazyColumn(
@@ -646,7 +797,7 @@ fun SettingsScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
@@ -657,45 +808,75 @@ fun SettingsScreen(
                                     color = if (isHidden) DefterdarColors.InkMuted else DefterdarColors.InkPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    TextButton(
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(
                                         enabled = !busy && idx > 0,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                         onClick = {
+                                            val prev = workingList
                                             val next = workingList.toMutableList()
                                             val tmp = next[idx - 1]
                                             next[idx - 1] = next[idx]
                                             next[idx] = tmp
                                             workingList = next
+                                            sheetErr = ""
                                             scope.launch {
                                                 busy = true
-                                                DefterdarApi.reorderCategories(manageGroup, next)
+                                                val ok = DefterdarApi.reorderCategories(manageGroup, next)
                                                 busy = false
-                                                onRefreshLedger()
+                                                if (ok) {
+                                                    onRefreshLedger()
+                                                } else {
+                                                    workingList = prev
+                                                    sheetErr = "Sıralama kaydedilemedi."
+                                                }
                                             }
-                                        }
-                                    ) { Text("↑", fontWeight = FontWeight.Bold) }
-                                    TextButton(
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_arrow_up),
+                                            contentDescription = "Yukarı Taşı",
+                                            tint = if (!busy && idx > 0) DefterdarColors.InkPrimary else DefterdarColors.InkMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
                                         enabled = !busy && idx < workingList.lastIndex,
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
                                         onClick = {
+                                            val prev = workingList
                                             val next = workingList.toMutableList()
                                             val tmp = next[idx + 1]
                                             next[idx + 1] = next[idx]
                                             next[idx] = tmp
                                             workingList = next
+                                            sheetErr = ""
                                             scope.launch {
                                                 busy = true
-                                                DefterdarApi.reorderCategories(manageGroup, next)
+                                                val ok = DefterdarApi.reorderCategories(manageGroup, next)
                                                 busy = false
-                                                onRefreshLedger()
+                                                if (ok) {
+                                                    onRefreshLedger()
+                                                } else {
+                                                    workingList = prev
+                                                    sheetErr = "Sıralama kaydedilemedi."
+                                                }
                                             }
-                                        }
-                                    ) { Text("↓", fontWeight = FontWeight.Bold) }
+                                        },
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_arrow_down),
+                                            contentDescription = "Aşağı Taşı",
+                                            tint = if (!busy && idx < workingList.lastIndex) DefterdarColors.InkPrimary else DefterdarColors.InkMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                     TextButton(
                                         enabled = !busy,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp),
                                         onClick = {
+                                            sheetErr = ""
                                             scope.launch {
                                                 busy = true
                                                 val ok = DefterdarApi.toggleHideCategory(manageGroup, cat)
@@ -703,13 +884,16 @@ fun SettingsScreen(
                                                 if (ok) {
                                                     hiddenSet = if (isHidden) hiddenSet - cat else hiddenSet + cat
                                                     onRefreshLedger()
+                                                } else {
+                                                    sheetErr = "Kategori durumu güncellenemedi."
                                                 }
                                             }
                                         }
                                     ) {
                                         Text(
-                                            if (isHidden) "Göster" else "Gizle",
+                                            text = if (isHidden) "Göster" else "Gizle",
                                             fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = if (isHidden) DefterdarColors.EmeraldDark else DefterdarColors.Coral
                                         )
                                     }

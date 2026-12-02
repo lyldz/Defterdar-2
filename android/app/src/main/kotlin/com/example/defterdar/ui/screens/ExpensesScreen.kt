@@ -24,6 +24,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -35,9 +36,11 @@ import com.example.defterdar.R
 import com.example.defterdar.data.DefterdarApi
 import com.example.defterdar.data.ExpenseItem
 import com.example.defterdar.data.LedgerSnapshot
+import com.example.defterdar.ui.components.CategoryPickerDialog
 import com.example.defterdar.ui.components.DefterdarCard
-import com.example.defterdar.ui.components.StatusPill
+import com.example.defterdar.ui.components.DefterdarPrimaryButton
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.isValidIsoDate
 import com.example.defterdar.ui.parseHexColor
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.moneyStyle
@@ -45,6 +48,7 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 private data class ExpenseGroupBlock(
     val key: String,
@@ -63,9 +67,12 @@ fun ExpensesScreen(
     snapshot: LedgerSnapshot,
     privacyMode: Boolean,
     initialScopeFilter: String,
+    initialGroupFilter: String? = null,
+    initialSearchQuery: String = "",
+    filterNonce: Int = 0,
     isRefreshing: Boolean,
     onRefresh: () -> Unit,
-    onToggleScope: (String) -> Unit,
+    onToggleScope: suspend (String) -> Boolean,
     onUpdateExpense: suspend (
         id: String,
         date: String,
@@ -77,36 +84,49 @@ fun ExpensesScreen(
         scope: String,
         paymentMethod: String
     ) -> Boolean,
-    onDelete: (String) -> Unit,
+    onDelete: (ExpenseItem) -> Unit,
     onGoEntry: () -> Unit
 ) {
     val cur = snapshot.settings.currency
     val scope = rememberCoroutineScope()
 
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedGroupId by remember { mutableStateOf<String?>(null) }
-    var scopeFilter by remember(initialScopeFilter) { mutableStateOf(initialScopeFilter) }
-    var onlyWithPhoto by remember { mutableStateOf(false) }
+    var searchQuery by remember(filterNonce) { mutableStateOf(initialSearchQuery) }
+    var selectedGroupId by remember(filterNonce) { mutableStateOf(initialGroupFilter) }
+    var scopeFilter by remember(filterNonce) { mutableStateOf(initialScopeFilter) }
+    var onlyWithPhoto by remember(filterNonce) { mutableStateOf(false) }
     var expandedReceipts by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var togglingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     var editingItem by remember { mutableStateOf<ExpenseItem?>(null) }
     var pendingDeleteItem by remember { mutableStateOf<ExpenseItem?>(null) }
     var viewingPhotoFilename by remember { mutableStateOf<String?>(null) }
 
+    val hasActiveFilters = searchQuery.isNotBlank() || scopeFilter.isNotEmpty() || selectedGroupId != null || onlyWithPhoto
+
+    fun clearAllFilters() {
+        searchQuery = ""
+        selectedGroupId = null
+        scopeFilter = ""
+        onlyWithPhoto = false
+    }
+
     val filtered = remember(snapshot.expenses, searchQuery, selectedGroupId, scopeFilter, onlyWithPhoto) {
-        val q = searchQuery.trim().lowercase(Locale.forLanguageTag("tr-TR"))
+        val tr = Locale.forLanguageTag("tr-TR")
+        val q = searchQuery.trim().lowercase(tr)
         snapshot.expenses.filter { e ->
             val matchGroup = selectedGroupId == null || e.groupId == selectedGroupId
             val matchScope = scopeFilter.isEmpty() || e.expenseScope == scopeFilter
             val matchPhoto = !onlyWithPhoto || e.receiptPhotoFilename.isNotBlank()
             val matchQuery = q.isEmpty() ||
-                e.itemName.lowercase(Locale.forLanguageTag("tr-TR")).contains(q) ||
-                e.merchant.lowercase(Locale.forLanguageTag("tr-TR")).contains(q) ||
-                e.merchantTag.lowercase(Locale.forLanguageTag("tr-TR")).contains(q) ||
-                e.category.lowercase(Locale.forLanguageTag("tr-TR")).contains(q)
+                e.itemName.lowercase(tr).contains(q) ||
+                e.merchant.lowercase(tr).contains(q) ||
+                e.merchantTag.lowercase(tr).contains(q) ||
+                e.category.lowercase(tr).contains(q)
             matchGroup && matchScope && matchPhoto && matchQuery
         }
     }
+
+    val filteredTotal = remember(filtered) { filtered.sumOf { it.totalPrice } }
 
     val blocks = remember(filtered) {
         val result = mutableListOf<ExpenseGroupBlock>()
@@ -162,7 +182,16 @@ fun ExpensesScreen(
         if (snapshot.settings.confirmBeforeDelete) {
             pendingDeleteItem = item
         } else {
-            onDelete(item.id)
+            onDelete(item)
+        }
+    }
+
+    fun handleToggleScope(itemId: String) {
+        if (itemId in togglingIds) return
+        scope.launch {
+            togglingIds = togglingIds + itemId
+            onToggleScope(itemId)
+            togglingIds = togglingIds - itemId
         }
     }
 
@@ -193,7 +222,10 @@ fun ExpensesScreen(
                 },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(48.dp)
+                        ) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_close),
                                 contentDescription = "Temizle",
@@ -211,10 +243,11 @@ fun ExpensesScreen(
                     focusedBorderColor = DefterdarColors.BrandNavy,
                     unfocusedBorderColor = Color.Transparent
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("expense_search_input")
             )
 
-            // Kapsam + Kategori filtre satırı
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -293,6 +326,34 @@ fun ExpensesScreen(
                     )
                 }
             }
+
+            if (hasActiveFilters) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${filtered.size} kayıt • ${formatMoney(filteredTotal, privacyMode, cur)}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = DefterdarColors.InkSecondary
+                    )
+                    TextButton(
+                        onClick = { clearAllFilters() },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("clear_filters_button")
+                    ) {
+                        Text(
+                            text = "Filtreleri Temizle",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DefterdarColors.BrandNavy
+                        )
+                    }
+                }
+            }
         }
         HorizontalDivider(color = DefterdarColors.BorderHairline)
 
@@ -313,7 +374,7 @@ fun ExpensesScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = if (searchQuery.isNotBlank() || scopeFilter.isNotEmpty() || selectedGroupId != null)
+                            text = if (hasActiveFilters)
                                 "Filtreye uyan harcama bulunamadı"
                             else
                                 "Henüz harcama kaydı yok",
@@ -322,17 +383,31 @@ fun ExpensesScreen(
                             color = DefterdarColors.InkPrimary
                         )
                         Text(
-                            text = "Kamerayla fiş çekebilir veya el ile hızlıca yeni harcama ekleyebilirsiniz.",
+                            text = if (hasActiveFilters)
+                                "Arama veya kapsam filtrelerini temizleyerek tüm kayıtları görebilirsiniz."
+                            else
+                                "Kamerayla fiş çekebilir veya el ile hızlıca yeni harcama ekleyebilirsiniz.",
                             fontSize = 13.sp,
                             color = DefterdarColors.InkSecondary
                         )
                         Spacer(Modifier.height(4.dp))
-                        Button(
-                            onClick = onGoEntry,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark)
-                        ) {
-                            Text("Yeni Harcama Ekle", fontWeight = FontWeight.Bold)
+                        if (hasActiveFilters) {
+                            OutlinedButton(
+                                onClick = { clearAllFilters() },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Filtreleri Temizle", fontWeight = FontWeight.Bold, color = DefterdarColors.BrandNavy)
+                            }
+                        } else {
+                            Button(
+                                onClick = onGoEntry,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            ) {
+                                Text("Yeni Harcama Ekle", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
@@ -391,14 +466,14 @@ fun ExpensesScreen(
                                     OutlinedButton(
                                         onClick = { viewingPhotoFilename = block.photoFilename },
                                         shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(34.dp)
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                                        modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
                                         Icon(
                                             painter = painterResource(id = R.drawable.ic_photo),
                                             contentDescription = null,
                                             tint = DefterdarColors.BrandNavy,
-                                            modifier = Modifier.size(15.dp)
+                                            modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(Modifier.width(6.dp))
                                         Text("Fiş Fotoğrafını Gör", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -416,8 +491,9 @@ fun ExpensesScreen(
                                                 item = item,
                                                 currency = cur,
                                                 privacyMode = privacyMode,
+                                                isTogglingScope = item.id in togglingIds,
                                                 onEdit = { editingItem = item },
-                                                onToggleScope = { onToggleScope(item.id) },
+                                                onToggleScope = { handleToggleScope(item.id) },
                                                 onDelete = { requestDelete(item) }
                                             )
                                             if (idx < block.items.lastIndex) {
@@ -434,8 +510,9 @@ fun ExpensesScreen(
                                     item = item,
                                     currency = cur,
                                     privacyMode = privacyMode,
+                                    isTogglingScope = item.id in togglingIds,
                                     onEdit = { editingItem = item },
-                                    onToggleScope = { onToggleScope(item.id) },
+                                    onToggleScope = { handleToggleScope(item.id) },
                                     onDelete = { requestDelete(item) },
                                     onViewPhoto = if (item.receiptPhotoFilename.isNotBlank()) {
                                         { viewingPhotoFilename = item.receiptPhotoFilename }
@@ -449,12 +526,12 @@ fun ExpensesScreen(
         }
     }
 
-    // Silme Onay Diyaloğu (confirmBeforeDelete)
+    // Silme Onay Diyaloğu
     pendingDeleteItem?.let { item ->
         AlertDialog(
             onDismissRequest = { pendingDeleteItem = null },
             containerColor = DefterdarColors.SurfaceCard,
-            title = { Text("Harcamayı Sil", fontWeight = FontWeight.Bold) },
+            title = { Text("Harcamayı Sil", fontWeight = FontWeight.Bold, color = DefterdarColors.InkPrimary) },
             text = {
                 Text(
                     "\"${item.itemName}\" (${formatMoney(item.totalPrice, privacyMode, cur)}) kaydını silmek istediğinize emin misiniz?",
@@ -465,25 +542,29 @@ fun ExpensesScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        val id = item.id
+                        val target = item
                         pendingDeleteItem = null
-                        onDelete(id)
+                        onDelete(target)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Coral),
-                    shape = RoundedCornerShape(10.dp)
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Text("Sil", fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDeleteItem = null }) {
+                TextButton(
+                    onClick = { pendingDeleteItem = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Vazgeç")
                 }
             }
         )
     }
 
-    // Harcama Düzenle BottomSheet
+    // Harcama Düzenle BottomSheet (suspend sonucunu güvenle yönetir, hata durumunda takılı kalmaz)
     editingItem?.let { item ->
         EditExpenseBottomSheet(
             item = item,
@@ -491,10 +572,7 @@ fun ExpensesScreen(
             categoryUsage = snapshot.categoryUsage,
             onDismiss = { editingItem = null },
             onSave = { date, merchant, name, cat, qty, total, expScope, payment ->
-                scope.launch {
-                    val ok = onUpdateExpense(item.id, date, merchant, name, cat, qty, total, expScope, payment)
-                    if (ok) editingItem = null
-                }
+                onUpdateExpense(item.id, date, merchant, name, cat, qty, total, expScope, payment)
             },
             onDelete = {
                 editingItem = null
@@ -517,6 +595,7 @@ private fun ExpenseItemRow(
     item: ExpenseItem,
     currency: String,
     privacyMode: Boolean,
+    isTogglingScope: Boolean = false,
     onEdit: () -> Unit,
     onToggleScope: () -> Unit,
     onDelete: () -> Unit,
@@ -529,7 +608,8 @@ private fun ExpenseItemRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onEdit() },
+                .clickable { onEdit() }
+                .padding(vertical = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
@@ -580,39 +660,72 @@ private fun ExpenseItemRow(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
-                    onClick = { if (!item.lockScope) onToggleScope() },
-                    enabled = !item.lockScope,
+                    onClick = { if (!item.lockScope && !isTogglingScope) onToggleScope() },
+                    enabled = !item.lockScope && !isTogglingScope,
                     shape = RoundedCornerShape(999.dp),
                     color = if (isSahsi) DefterdarColors.IndigoSoft else DefterdarColors.EmeraldSoft,
-                    border = BorderStroke(1.dp, if (isSahsi) DefterdarColors.IndigoBorder else DefterdarColors.EmeraldBorder)
+                    border = BorderStroke(1.dp, if (isSahsi) DefterdarColors.IndigoBorder else DefterdarColors.EmeraldBorder),
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
-                    Text(
-                        text = when {
-                            item.lockScope && isSahsi -> "Sabit Şahsi"
-                            item.lockScope -> "Sabit Ortak"
-                            isSahsi -> "Şahsi ⇄"
-                            else -> "Ortak Ev ⇄"
-                        },
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isSahsi) DefterdarColors.IndigoDark else DefterdarColors.EmeraldDark,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isTogglingScope) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(12.dp),
+                                strokeWidth = 1.8.dp,
+                                color = if (isSahsi) DefterdarColors.IndigoDark else DefterdarColors.EmeraldDark
+                            )
+                        }
+                        Text(
+                            text = when {
+                                item.lockScope && isSahsi -> "Sabit Şahsi"
+                                item.lockScope -> "Sabit Ortak"
+                                isSahsi -> "Şahsi"
+                                else -> "Ortak Ev"
+                            },
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isSahsi) DefterdarColors.IndigoDark else DefterdarColors.EmeraldDark
+                        )
+                        if (!item.lockScope && !isTogglingScope) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_swap),
+                                contentDescription = "Kapsamı Değiştir",
+                                tint = if (isSahsi) DefterdarColors.IndigoDark else DefterdarColors.EmeraldDark,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
                 }
 
                 if (onViewPhoto != null) {
                     Surface(
                         onClick = onViewPhoto,
                         shape = RoundedCornerShape(999.dp),
-                        color = DefterdarColors.BrandNavySoft
+                        color = DefterdarColors.BrandNavySoft,
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
-                        Text(
-                            text = "Fişi Gör",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = DefterdarColors.BrandNavy,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_photo),
+                                contentDescription = null,
+                                tint = DefterdarColors.BrandNavy,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Fişi Gör",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = DefterdarColors.BrandNavy
+                            )
+                        }
                     }
                 }
             }
@@ -647,12 +760,12 @@ private fun ExpenseItemRow(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun EditExpenseBottomSheet(
+internal fun EditExpenseBottomSheet(
     item: ExpenseItem,
     categories: List<String>,
     categoryUsage: Map<String, Int>,
     onDismiss: () -> Unit,
-    onSave: (
+    onSave: suspend (
         date: String,
         merchant: String,
         itemName: String,
@@ -661,9 +774,10 @@ private fun EditExpenseBottomSheet(
         totalPrice: Double,
         scope: String,
         paymentMethod: String
-    ) -> Unit,
+    ) -> Boolean,
     onDelete: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var date by remember { mutableStateOf(item.date) }
     var merchant by remember { mutableStateOf(item.merchant) }
     var name by remember { mutableStateOf(item.itemName) }
@@ -676,6 +790,16 @@ private fun EditExpenseBottomSheet(
     var isSaving by remember { mutableStateOf(false) }
     var showCategoryPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+
+    val parsedTotal = totalStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val parsedQty = qtyStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val liveHint = when {
+        !isValidIsoDate(date) -> "Tarih YYYY-AA-GG formatında olmalı."
+        name.isBlank() -> "Lütfen bir ürün/açıklama adı girin."
+        parsedQty <= 0.0 -> "Adet sıfırdan büyük olmalı."
+        parsedTotal <= 0.0 -> "Tutar sıfırdan büyük olmalı."
+        else -> ""
+    }
 
     ModalBottomSheet(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -697,7 +821,11 @@ private fun EditExpenseBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Harcama Kalemini Düzenle", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = DefterdarColors.InkPrimary)
-                TextButton(onClick = onDelete, enabled = !isSaving) {
+                TextButton(
+                    onClick = onDelete,
+                    enabled = !isSaving,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text("Sil", color = DefterdarColors.Coral, fontWeight = FontWeight.Bold)
                 }
             }
@@ -707,8 +835,9 @@ private fun EditExpenseBottomSheet(
                     value = date,
                     onValueChange = { date = it; validationError = "" },
                     label = { Text("Tarih") },
+                    isError = date.isNotBlank() && !isValidIsoDate(date),
                     trailingIcon = {
-                        IconButton(onClick = { showDatePicker = true }) {
+                        IconButton(onClick = { showDatePicker = true }, modifier = Modifier.size(48.dp)) {
                             Icon(painter = painterResource(id = R.drawable.ic_calendar), contentDescription = "Takvim", modifier = Modifier.size(18.dp))
                         }
                     },
@@ -730,6 +859,7 @@ private fun EditExpenseBottomSheet(
                 value = name,
                 onValueChange = { name = it; validationError = "" },
                 label = { Text("Ürün / Açıklama") },
+                isError = name.isBlank(),
                 singleLine = true,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -740,6 +870,7 @@ private fun EditExpenseBottomSheet(
                     value = qtyStr,
                     onValueChange = { qtyStr = it; validationError = "" },
                     label = { Text("Adet") },
+                    isError = parsedQty <= 0.0,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -749,6 +880,7 @@ private fun EditExpenseBottomSheet(
                     value = totalStr,
                     onValueChange = { totalStr = it; validationError = "" },
                     label = { Text("Toplam Tutar") },
+                    isError = parsedTotal <= 0.0,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
@@ -759,7 +891,9 @@ private fun EditExpenseBottomSheet(
             OutlinedButton(
                 onClick = { showCategoryPicker = true },
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
             ) {
                 Text("Kategori: $category", fontWeight = FontWeight.SemiBold, color = DefterdarColors.InkPrimary)
             }
@@ -796,39 +930,31 @@ private fun EditExpenseBottomSheet(
                 )
             }
 
-            if (validationError.isNotEmpty()) {
-                Text(validationError, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            val shownError = validationError.ifBlank { liveHint }
+            if (shownError.isNotEmpty()) {
+                Text(shownError, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
             }
 
-            Button(
+            DefterdarPrimaryButton(
+                text = "Değişiklikleri Kaydet",
+                isLoading = isSaving,
+                enabled = liveHint.isEmpty(),
                 onClick = {
-                    val total = totalStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                    val qty = qtyStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                    when {
-                        !com.example.defterdar.ui.isValidIsoDate(date) -> validationError = "Tarih YYYY-AA-GG formatında olmalı."
-                        name.isBlank() -> validationError = "Lütfen bir ürün/açıklama adı girin."
-                        qty <= 0.0 -> validationError = "Adet sıfırdan büyük olmalı."
-                        total <= 0.0 -> validationError = "Tutar sıfırdan büyük olmalı."
-                        !isSaving -> {
-                            isSaving = true
-                            onSave(date.trim(), merchant.trim(), name.trim(), category, qty, total, expScope, payment)
-                        }
+                    scope.launch {
+                        isSaving = true
+                        validationError = ""
+                        val ok = onSave(date.trim(), merchant.trim(), name.trim(), category, parsedQty, parsedTotal, expScope, payment)
+                        isSaving = false
+                        if (ok) onDismiss() else validationError = "Güncellenemedi. Bağlantıyı kontrol edin."
                     }
                 },
-                enabled = !isSaving,
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-            ) {
-                Text(if (isSaving) "Kaydediliyor..." else "Değişiklikleri Kaydet", fontWeight = FontWeight.Bold)
-            }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 
     if (showCategoryPicker) {
-        com.example.defterdar.ui.components.CategoryPickerDialog(
+        CategoryPickerDialog(
             categories = categories,
             usage = categoryUsage,
             selected = category,
@@ -844,7 +970,9 @@ private fun EditExpenseBottomSheet(
             confirmButton = {
                 TextButton(onClick = {
                     datePickerState.selectedDateMillis?.let { millis ->
-                        date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(millis))
+                        date = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                            .apply { timeZone = TimeZone.getTimeZone("UTC") }
+                            .format(Date(millis))
                     }
                     showDatePicker = false
                 }) { Text("Seç", fontWeight = FontWeight.Bold) }
@@ -893,8 +1021,8 @@ private fun ReceiptPhotoDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Orijinal Fiş Fotoğrafı", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                    IconButton(onClick = onDismiss) {
+                    Text("Orijinal Fiş Fotoğrafı", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(painter = painterResource(id = R.drawable.ic_close), contentDescription = "Kapat")
                     }
                 }
@@ -933,4 +1061,3 @@ private fun decodeSampledBitmap(bytes: ByteArray, maxDim: Int): android.graphics
     val opts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
 }
-

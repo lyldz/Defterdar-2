@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -33,8 +34,11 @@ import com.example.defterdar.data.ParsedReceiptResult
 import com.example.defterdar.ui.components.CategoryPickerDialog
 import com.example.defterdar.ui.components.DateField
 import com.example.defterdar.ui.components.DefterdarCard
+import com.example.defterdar.ui.components.DefterdarPrimaryButton
 import com.example.defterdar.ui.currentMonthIso
 import com.example.defterdar.ui.formatMoney
+import com.example.defterdar.ui.isValidIsoDate
+import com.example.defterdar.ui.isValidYearMonth
 import com.example.defterdar.ui.theme.DefterdarColors
 import com.example.defterdar.ui.theme.moneyStyle
 import com.example.defterdar.ui.todayIso
@@ -43,19 +47,22 @@ import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EntryScreen(
     snapshot: LedgerSnapshot,
     initialMode: Int = 0,
+    modeNonce: Int = 0,
     onSaved: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val cur = snapshot.settings.currency
 
-    var mode by remember(initialMode) { mutableIntStateOf(initialMode.coerceIn(0, 4)) }
+    // 0=Harcama (Varsayılan Hızlı Giriş), 1=Fiş/PDF, 2=Fatura & Aidat, 3=Maaş & Gelir, 4=Borç & Kart
+    var mode by remember(initialMode, modeNonce) { mutableIntStateOf(initialMode.coerceIn(0, 4)) }
     var isSaving by remember { mutableStateOf(false) }
 
     // OCR state
@@ -96,7 +103,7 @@ fun EntryScreen(
                 parsedMerchant = pr.merchant
                 parsedDate = pr.date.ifBlank { todayIso() }
                 if (pr.items.isEmpty()) {
-                    parseError = "Fişten otomatik ürün satırı ayıklanamadı. Manuel sekmesinden ekleyebilirsiniz."
+                    parseError = "Fişten otomatik ürün satırı ayıklanamadı. Harcama sekmesinden hızlıca ekleyebilirsiniz."
                 }
             }.onFailure { err ->
                 parseError = err.message ?: "Fiş okunamadı."
@@ -157,7 +164,7 @@ fun EntryScreen(
         }
     }
 
-    val modes = listOf("Fiş / PDF", "Harcama", "Fatura & Aidat", "Maaş & Gelir", "Borç & Kart")
+    val modes = listOf("Harcama", "Fiş / PDF", "Fatura & Aidat", "Maaş & Gelir", "Borç & Kart")
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -191,6 +198,17 @@ fun EntryScreen(
         when (mode) {
             0 -> {
                 item {
+                    ManualExpenseFormCard(
+                        snapshot = snapshot,
+                        isSaving = isSaving,
+                        setSaving = { isSaving = it },
+                        onSaved = onSaved
+                    )
+                }
+            }
+
+            1 -> {
+                item {
                     DefterdarCard {
                         Text("Fiş / Slip Fotoğrafı veya PDF Tara", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
                         Spacer(Modifier.height(4.dp))
@@ -200,9 +218,10 @@ fun EntryScreen(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Button(
                                 onClick = { openCameraWithPermissionCheck() },
+                                enabled = !isParsing && !isSaving,
                                 colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Icon(painter = painterResource(id = R.drawable.ic_camera), contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -210,8 +229,9 @@ fun EntryScreen(
                             }
                             OutlinedButton(
                                 onClick = { fileLauncher.launch("*/*") },
+                                enabled = !isParsing && !isSaving,
                                 shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.weight(1f).height(48.dp)
+                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                             ) {
                                 Text("Galeri / PDF", fontWeight = FontWeight.SemiBold, color = DefterdarColors.InkPrimary)
                             }
@@ -233,24 +253,20 @@ fun EntryScreen(
                             HorizontalDivider(color = DefterdarColors.BorderHairline)
                             Spacer(Modifier.height(12.dp))
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedTextField(
-                                    value = parsedMerchant,
-                                    onValueChange = { parsedMerchant = it },
-                                    label = { Text("Mağaza") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                OutlinedTextField(
-                                    value = parsedDate,
-                                    onValueChange = { parsedDate = it },
-                                    label = { Text("Tarih") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
+                            OutlinedTextField(
+                                value = parsedMerchant,
+                                onValueChange = { parsedMerchant = it },
+                                label = { Text("Mağaza") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            DateField(
+                                value = parsedDate,
+                                onValueChange = { parsedDate = it },
+                                label = "Tarih"
+                            )
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(
@@ -271,7 +287,7 @@ fun EntryScreen(
                                     val sc = obj.optString("expense_scope", snapshot.settings.defaultExpenseScope)
                                     val isSahsi = sc == "sahsi"
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
@@ -279,6 +295,7 @@ fun EntryScreen(
                                             text = obj.optString("item_name"),
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Medium,
+                                            color = DefterdarColors.InkPrimary,
                                             modifier = Modifier.weight(1f)
                                         )
                                         TextButton(
@@ -286,7 +303,8 @@ fun EntryScreen(
                                                 obj.put("expense_scope", if (isSahsi) "ortak" else "sahsi")
                                                 previewVersion++
                                             },
-                                            contentPadding = PaddingValues(horizontal = 6.dp)
+                                            contentPadding = PaddingValues(horizontal = 8.dp),
+                                            modifier = Modifier.heightIn(min = 48.dp)
                                         ) {
                                             Text(
                                                 text = if (isSahsi) "Şahsi" else "Ortak",
@@ -297,20 +315,21 @@ fun EntryScreen(
                                         }
                                         Text(
                                             text = formatMoney(obj.optDouble("total_price", 0.0), false, cur),
-                                            style = moneyStyle(13, FontWeight.Bold)
+                                            style = moneyStyle(13, FontWeight.Bold),
+                                            color = DefterdarColors.InkPrimary
                                         )
                                         IconButton(
                                             onClick = {
                                                 parsedItems = parsedItems.toMutableList().also { it.removeAt(idx) }
                                                 previewVersion++
                                             },
-                                            modifier = Modifier.size(32.dp)
+                                            modifier = Modifier.size(48.dp)
                                         ) {
                                             Icon(
                                                 painter = painterResource(id = R.drawable.ic_trash),
                                                 contentDescription = "Satırı Sil",
                                                 tint = DefterdarColors.Coral,
-                                                modifier = Modifier.size(16.dp)
+                                                modifier = Modifier.size(17.dp)
                                             )
                                         }
                                     }
@@ -319,9 +338,13 @@ fun EntryScreen(
                             }
 
                             Spacer(Modifier.height(12.dp))
-                            Button(
+                            DefterdarPrimaryButton(
+                                text = "Tüm Kalemleri Kaydet (${parsedItems.size})",
+                                isLoading = isSaving,
+                                enabled = parsedItems.isNotEmpty() && isValidIsoDate(parsedDate.ifBlank { todayIso() }),
+                                containerColor = DefterdarColors.Emerald,
                                 onClick = {
-                                    if (isSaving || parsedItems.isEmpty()) return@Button
+                                    if (isSaving || parsedItems.isEmpty()) return@DefterdarPrimaryButton
                                     scope.launch {
                                         isSaving = true
                                         val ok = DefterdarApi.saveBulkReceipt(
@@ -335,32 +358,18 @@ fun EntryScreen(
                                         if (ok) {
                                             parsedResult = null
                                             parsedItems = emptyList()
+                                            parsedMerchant = ""
+                                            parsedDate = todayIso()
                                             onSaved("Fiş kalemleri kaydedildi.")
                                         } else {
                                             parseError = "Fiş kaydedilemedi."
                                         }
                                     }
                                 },
-                                enabled = !isSaving,
-                                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
-                            ) {
-                                Text(if (isSaving) "Kaydediliyor..." else "Tüm Kalemleri Kaydet (${parsedItems.size})", fontWeight = FontWeight.Bold)
-                            }
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
-                }
-            }
-
-            1 -> {
-                item {
-                    ManualExpenseFormCard(
-                        snapshot = snapshot,
-                        isSaving = isSaving,
-                        setSaving = { isSaving = it },
-                        onSaved = onSaved
-                    )
                 }
             }
 
@@ -427,22 +436,105 @@ private fun ManualExpenseFormCard(
     var showCategoryDialog by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
 
+    val allCats = remember(snapshot.expenseCategories) {
+        snapshot.expenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Ulaşım", "Sağlık", "Diğer") }
+    }
+    val topQuickCats = remember(allCats, snapshot.categoryUsage) {
+        allCats.sortedByDescending { snapshot.categoryUsage[it] ?: 0 }.take(6)
+    }
+
+    val parsedAmount = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+    val isAmountReady = parsedAmount > 0.0
+    val isDateReady = isValidIsoDate(dateStr.ifBlank { todayIso() })
+    val isReadyToSubmit = isAmountReady && isDateReady
+
     DefterdarCard {
-        Text("Manuel Harcama Ekle", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Hızlı Harcama Ekle", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = DefterdarColors.InkPrimary)
+            Text("2–3 dokunuşla kayıt", fontSize = 11.sp, color = DefterdarColors.InkMuted)
+        }
         Spacer(Modifier.height(10.dp))
 
+        // 1. ADIM: TUTAR + HIZLI TUTAR ÇİPLERİ
         OutlinedTextField(
-            value = dateStr,
-            onValueChange = { dateStr = it },
-            label = { Text("Tarih (YYYY-AA-GG)") },
-            trailingIcon = {
-                IconButton(onClick = { showDatePicker = true }) {
-                    Icon(painter = painterResource(id = R.drawable.ic_calendar), contentDescription = "Takvim", modifier = Modifier.size(18.dp))
-                }
-            },
+            value = amountStr,
+            onValueChange = { amountStr = it; errorMsg = "" },
+            label = { Text("Tutar *") },
+            textStyle = moneyStyle(20, FontWeight.ExtraBold),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("expense_amount_input")
+        )
+        Spacer(Modifier.height(6.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val quickAddAmounts = listOf(50, 100, 250, 500)
+            items(quickAddAmounts) { inc ->
+                AssistChip(
+                    onClick = {
+                        val current = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                        val next = current + inc
+                        amountStr = if (next % 1.0 == 0.0) next.toInt().toString() else String.format(Locale.US, "%.2f", next)
+                        errorMsg = ""
+                    },
+                    label = { Text("+$inc", fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
+                )
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // 2. ADIM: SIK KULLANILAN KATEGORİLER + TÜMÜ
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(topQuickCats) { cat ->
+                val isSel = selectedCategory == cat
+                FilterChip(
+                    selected = isSel,
+                    onClick = { selectedCategory = cat; errorMsg = "" },
+                    label = {
+                        Text(
+                            cat,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = DefterdarColors.BrandNavy,
+                        selectedLabelColor = Color.White
+                    )
+                )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = { showCategoryDialog = true },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+        ) {
+            Text("Kategori: $selectedCategory", fontWeight = FontWeight.SemiBold, color = DefterdarColors.InkPrimary)
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // 3. ADIM: AÇIKLAMA, MAĞAZA VE TARİH
+        OutlinedTextField(
+            value = itemName,
+            onValueChange = { itemName = it; errorMsg = "" },
+            label = { Text("Ürün / Açıklama *") },
+            placeholder = { Text("Boş bırakılırsa kategori adı yazılır", fontSize = 12.sp) },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("expense_name_input")
         )
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
@@ -453,7 +545,6 @@ private fun ManualExpenseFormCard(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
-        // Hızlı giriş: en sık kullanılan 6 işyeri tek dokunuşla
         val recentMerchants = remember(snapshot.expenses) {
             snapshot.expenses.map { it.merchant }.filter { it.isNotBlank() && it != "Genel" }
                 .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(6).map { it.key }
@@ -462,36 +553,24 @@ private fun ManualExpenseFormCard(
             Spacer(Modifier.height(6.dp))
             ChoiceChips(recentMerchants, merchant) { merchant = it }
         }
+
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
-            value = itemName,
-            onValueChange = { itemName = it; errorMsg = "" },
-            label = { Text("Ürün / Açıklama *") },
+            value = dateStr,
+            onValueChange = { dateStr = it; errorMsg = "" },
+            label = { Text("Tarih (YYYY-AA-GG)") },
+            isError = dateStr.isNotBlank() && !isValidIsoDate(dateStr),
+            trailingIcon = {
+                IconButton(onClick = { showDatePicker = true }, modifier = Modifier.size(48.dp)) {
+                    Icon(painter = painterResource(id = R.drawable.ic_calendar), contentDescription = "Takvim", modifier = Modifier.size(18.dp))
+                }
+            },
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.fillMaxWidth()
         )
-        Spacer(Modifier.height(8.dp))
-        OutlinedTextField(
-            value = amountStr,
-            onValueChange = { amountStr = it; errorMsg = "" },
-            label = { Text("Tutar *") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            singleLine = true,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        )
+
         Spacer(Modifier.height(10.dp))
-
-        OutlinedButton(
-            onClick = { showCategoryDialog = true },
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Kategori: $selectedCategory", fontWeight = FontWeight.SemiBold, color = DefterdarColors.InkPrimary)
-        }
-        Spacer(Modifier.height(8.dp))
-
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TogglePillButton("Ortak Ev", !isSahsi, DefterdarColors.Emerald, Modifier.weight(1f)) { isSahsi = false }
             TogglePillButton("Şahsi", isSahsi, DefterdarColors.Indigo, Modifier.weight(1f)) { isSahsi = true }
@@ -501,7 +580,6 @@ private fun ManualExpenseFormCard(
             TogglePillButton("Kredi Kartı", !isNakit, DefterdarColors.BrandNavy, Modifier.weight(1f)) { isNakit = false }
             TogglePillButton("Nakit / Banka", isNakit, DefterdarColors.EmeraldDark, Modifier.weight(1f)) { isNakit = true }
         }
-        // Kart seçimi: harcama kartın dönem harcamasına yazılır
         if (!isNakit && snapshot.creditCards.isNotEmpty()) {
             val cardLabels = snapshot.creditCards.associate { "${it.bankName} • ${it.cardName}" to it.id }
             Spacer(Modifier.height(6.dp))
@@ -544,29 +622,32 @@ private fun ManualExpenseFormCard(
                 },
                 enabled = !isSaving,
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(0.45f).height(48.dp)
+                modifier = Modifier.weight(0.45f).heightIn(min = 48.dp)
             ) { Text("+1 Poşet", fontWeight = FontWeight.SemiBold) }
 
             Button(
                 onClick = {
                     val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
                     val cleanDate = dateStr.ifBlank { todayIso() }.trim()
-                    if (!com.example.defterdar.ui.isValidIsoDate(cleanDate)) {
+                    if (!isValidIsoDate(cleanDate)) {
                         errorMsg = "Tarih YYYY-AA-GG formatında olmalı."
                         return@Button
                     }
-                    if (itemName.isBlank() || amt <= 0.0) {
-                        errorMsg = "Lütfen ürün adı ve geçerli bir tutar girin."
+                    if (amt <= 0.0) {
+                        errorMsg = "Lütfen geçerli bir tutar girin."
                         return@Button
                     }
                     if (isSaving) return@Button
+                    val effectiveCategory = if (isTasOcagi) "Taş Ocağı Yemek Parası" else selectedCategory
+                    val effectiveName = itemName.trim().ifBlank { merchant.trim().ifBlank { effectiveCategory } }
+                    val effectiveMerchant = merchant.trim().ifBlank { "Genel" }
                     scope.launch {
                         setSaving(true)
                         val ok = DefterdarApi.addExpense(
-                            date = dateStr.ifBlank { todayIso() },
-                            merchant = merchant.ifBlank { "Genel" },
-                            itemName = itemName.trim(),
-                            category = if (isTasOcagi) "Taş Ocağı Yemek Parası" else selectedCategory,
+                            date = cleanDate,
+                            merchant = effectiveMerchant,
+                            itemName = effectiveName,
+                            category = effectiveCategory,
                             amount = amt,
                             scope = if (isSahsi) "sahsi" else "ortak",
                             paymentMethod = if (isNakit) "Nakit / Banka Hesabı" else "Kredi Kartı",
@@ -575,16 +656,20 @@ private fun ManualExpenseFormCard(
                         )
                         if (ok && repeatEveryCycle) {
                             DefterdarApi.createRecurring(
-                                "expense", itemName.trim(), amt, if (isTasOcagi) "Taş Ocağı Yemek Parası" else selectedCategory,
-                                merchant.ifBlank { "Genel" }, if (isNakit) "Nakit / Banka Hesabı" else "Kredi Kartı",
+                                "expense", effectiveName, amt, effectiveCategory,
+                                effectiveMerchant, if (isNakit) "Nakit / Banka Hesabı" else "Kredi Kartı",
                                 if (isSahsi) "sahsi" else "ortak", if (isNakit) "" else cardId, markAppliedDate = cleanDate
                             )
-                            repeatEveryCycle = false
                         }
                         setSaving(false)
                         if (ok) {
                             itemName = ""
                             amountStr = ""
+                            merchant = ""
+                            isTasOcagi = false
+                            cardId = ""
+                            repeatEveryCycle = false
+                            errorMsg = ""
                             onSaved("Harcama kaydedildi.")
                         } else {
                             errorMsg = "Kayıt sırasında hata oluştu."
@@ -592,16 +677,30 @@ private fun ManualExpenseFormCard(
                     }
                 },
                 enabled = !isSaving,
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (isReadyToSubmit) DefterdarColors.BrandNavyDark else DefterdarColors.SurfaceSubtle,
+                    contentColor = if (isReadyToSubmit) Color.White else DefterdarColors.InkMuted
+                ),
                 shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.weight(0.55f).height(48.dp)
-            ) { Text(if (isSaving) "Kaydediliyor..." else "Kaydet", fontWeight = FontWeight.Bold) }
+                modifier = Modifier
+                    .weight(0.55f)
+                    .heightIn(min = 48.dp)
+                    .testTag("save_expense_button")
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Kaydediliyor...", fontWeight = FontWeight.SemiBold)
+                } else {
+                    Text("Kaydet", fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 
     if (showCategoryDialog) {
         CategoryPickerDialog(
-            categories = snapshot.expenseCategories.ifEmpty { listOf("Market", "Fırın & Unlu Mamul", "Yeme & İçme", "Diğer") },
+            categories = allCats,
             usage = snapshot.categoryUsage,
             selected = selectedCategory,
             onPick = { selectedCategory = it; showCategoryDialog = false },
@@ -615,7 +714,11 @@ private fun ManualExpenseFormCard(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
-                    state.selectedDateMillis?.let { dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(it)) }
+                    state.selectedDateMillis?.let {
+                        dateStr = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+                            .apply { timeZone = TimeZone.getTimeZone("UTC") }
+                            .format(Date(it))
+                    }
                     showDatePicker = false
                 }) { Text("Seç", fontWeight = FontWeight.Bold) }
             },
@@ -642,7 +745,8 @@ private fun BillAndAidatFormCard(
     var aidatPaid by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
-    var repeatBill by remember { mutableStateOf(false) }
+    var repeatEvBill by remember { mutableStateOf(false) }
+    var repeatVodafone by remember { mutableStateOf(false) }
 
     DefterdarCard {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -654,7 +758,10 @@ private fun BillAndAidatFormCard(
 
         when (sub) {
             0 -> {
-                Text("Ev Faturası (Sabit Ortak Ev)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                val dateOk = isValidIsoDate(dateStr.ifBlank { todayIso() })
+                val canSave = amt > 0.0 && dateOk
+                Text("Ev Faturası (Sabit Ortak Ev)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = DefterdarColors.InkPrimary)
                 Spacer(Modifier.height(8.dp))
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     val types = listOf("Elektrik Faturası", "Doğalgaz Faturası", "Su Faturası", "Ev İnterneti Faturası")
@@ -663,73 +770,100 @@ private fun BillAndAidatFormCard(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = dateStr, onValueChange = { dateStr = it }, label = { Text("Tarih") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                DateField(value = dateStr, onValueChange = { dateStr = it; err = "" }, label = "Tarih")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = kurum, onValueChange = { kurum = it }, label = { Text("Kurum (Enerjisa, İGDAŞ...)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = amountStr, onValueChange = { amountStr = it; err = "" }, label = { Text("Tutar *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp)
-                RepeatRow(repeatBill) { repeatBill = it }
-                Button(
+                Spacer(Modifier.height(8.dp))
+                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                RepeatRow(repeatEvBill) { repeatEvBill = it }
+                Spacer(Modifier.height(6.dp))
+                DefterdarPrimaryButton(
+                    text = "Ev Faturasını Kaydet",
+                    isLoading = isSaving,
+                    enabled = canSave,
+                    containerColor = DefterdarColors.Emerald,
                     onClick = {
-                        val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                        if (amt <= 0.0) { err = "Geçerli bir tutar girin."; return@Button }
-                        if (isSaving) return@Button
+                        val cleanDate = dateStr.ifBlank { todayIso() }.trim()
                         scope.launch {
                             setSaving(true)
-                            val ok = DefterdarApi.addExpense(dateStr.ifBlank { todayIso() }, kurum.ifBlank { billType }, billType, billType, amt, "ortak", "Nakit / Banka Hesabı", false)
-                            if (ok && repeatBill) {
-                                DefterdarApi.createRecurring("expense", billType, amt, billType, kurum.ifBlank { billType }, "Nakit / Banka Hesabı", "ortak", markAppliedDate = dateStr.ifBlank { todayIso() })
-                                repeatBill = false
+                            val ok = DefterdarApi.addExpense(cleanDate, kurum.ifBlank { billType }, billType, billType, amt, "ortak", "Nakit / Banka Hesabı", false)
+                            if (ok && repeatEvBill) {
+                                DefterdarApi.createRecurring("expense", billType, amt, billType, kurum.ifBlank { billType }, "Nakit / Banka Hesabı", "ortak", markAppliedDate = cleanDate)
+                                repeatEvBill = false
                             }
                             setSaving(false)
-                            if (ok) { amountStr = ""; onSaved("Ev faturası kaydedildi.") } else err = "Kaydedilemedi."
+                            if (ok) {
+                                amountStr = ""
+                                kurum = ""
+                                err = ""
+                                onSaved("Ev faturası kaydedildi.")
+                            } else err = "Kaydedilemedi."
                         }
                     },
-                    enabled = !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Ev Faturasını Kaydet", fontWeight = FontWeight.Bold) }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             1 -> {
-                Text("Vodafone Cep Faturası (Sabit Şahsi)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                val dateOk = isValidIsoDate(dateStr.ifBlank { todayIso() })
+                val canSave = amt > 0.0 && dateOk
+                Text("Vodafone Cep Faturası (Sabit Şahsi)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = DefterdarColors.InkPrimary)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = dateStr, onValueChange = { dateStr = it }, label = { Text("Tarih") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                DateField(value = dateStr, onValueChange = { dateStr = it; err = "" }, label = "Tarih")
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = amountStr, onValueChange = { amountStr = it; err = "" }, label = { Text("Tutar *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Not") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp)
-                RepeatRow(repeatBill) { repeatBill = it }
-                Button(
+                Spacer(Modifier.height(8.dp))
+                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                RepeatRow(repeatVodafone) { repeatVodafone = it }
+                Spacer(Modifier.height(6.dp))
+                DefterdarPrimaryButton(
+                    text = "Vodafone (Şahsi) Kaydet",
+                    isLoading = isSaving,
+                    enabled = canSave,
+                    containerColor = DefterdarColors.Indigo,
                     onClick = {
-                        val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                        if (amt <= 0.0) { err = "Geçerli bir tutar girin."; return@Button }
-                        if (isSaving) return@Button
+                        val cleanDate = dateStr.ifBlank { todayIso() }.trim()
                         scope.launch {
                             setSaving(true)
-                            val ok = DefterdarApi.addExpense(dateStr.ifBlank { todayIso() }, "Vodafone", "Vodafone Cep Faturası", "Vodafone Cep Faturası", amt, "sahsi", "Kredi Kartı", false, notes)
-                            if (ok && repeatBill) {
-                                DefterdarApi.createRecurring("expense", "Vodafone Cep Faturası", amt, "Vodafone Cep Faturası", "Vodafone", "Kredi Kartı", "sahsi", markAppliedDate = dateStr.ifBlank { todayIso() })
-                                repeatBill = false
+                            val ok = DefterdarApi.addExpense(cleanDate, "Vodafone", "Vodafone Cep Faturası", "Vodafone Cep Faturası", amt, "sahsi", "Kredi Kartı", false, notes.trim())
+                            if (ok && repeatVodafone) {
+                                DefterdarApi.createRecurring("expense", "Vodafone Cep Faturası", amt, "Vodafone Cep Faturası", "Vodafone", "Kredi Kartı", "sahsi", markAppliedDate = cleanDate)
+                                repeatVodafone = false
                             }
                             setSaving(false)
-                            if (ok) { amountStr = ""; notes = ""; onSaved("Vodafone faturası kaydedildi.") } else err = "Kaydedilemedi."
+                            if (ok) {
+                                amountStr = ""
+                                notes = ""
+                                err = ""
+                                onSaved("Vodafone faturası kaydedildi.")
+                            } else err = "Kaydedilemedi."
                         }
                     },
-                    enabled = !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Indigo),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Vodafone (Şahsi) Kaydet", fontWeight = FontWeight.Bold) }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             else -> {
-                Text("Bina Aidatı Dönemi (Sabit Ortak)", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                val amt = aidatAmount.replace(",", ".").toDoubleOrNull() ?: 0.0
+                val monthOk = isValidYearMonth(aidatMonth)
+                val canSave = monthOk && amt > 0.0
+                Text("Bina Aidatı Dönemi (Sabit Ortak)", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = DefterdarColors.InkPrimary)
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = aidatMonth, onValueChange = { aidatMonth = it }, label = { Text("Aidat Ayı (YYYY-AA)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = aidatMonth,
+                    onValueChange = { aidatMonth = it; err = "" },
+                    label = { Text("Aidat Ayı (YYYY-AA)") },
+                    isError = aidatMonth.isNotBlank() && !monthOk,
+                    supportingText = if (aidatMonth.isNotBlank() && !monthOk) {
+                        { Text("YYYY-AA formatında olmalı (örn. 2026-12)", fontSize = 11.sp) }
+                    } else null,
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = aidatAmount, onValueChange = { aidatAmount = it; err = "" }, label = { Text("Tutar *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
@@ -737,25 +871,27 @@ private fun BillAndAidatFormCard(
                     FilterChip(selected = !aidatPaid, onClick = { aidatPaid = false }, label = { Text("Ödenmedi") })
                     FilterChip(selected = aidatPaid, onClick = { aidatPaid = true }, label = { Text("Ödendi") })
                 }
-                Spacer(Modifier.height(10.dp))
-                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp)
-                Button(
+                Spacer(Modifier.height(8.dp))
+                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                DefterdarPrimaryButton(
+                    text = "Aidat Dönemi Ekle",
+                    isLoading = isSaving,
+                    enabled = canSave,
+                    containerColor = DefterdarColors.GoldDark,
                     onClick = {
-                        val amt = aidatAmount.replace(",", ".").toDoubleOrNull() ?: 0.0
-                        if (aidatMonth.length < 7 || amt <= 0.0) { err = "Ay (YYYY-AA) ve tutar girin."; return@Button }
-                        if (isSaving) return@Button
                         scope.launch {
                             setSaving(true)
-                            val ok = DefterdarApi.addAidatMonth(aidatMonth.trim(), amt, if (aidatPaid) "paid" else "unpaid", notes)
+                            val ok = DefterdarApi.addAidatMonth(aidatMonth.trim(), amt, if (aidatPaid) "paid" else "unpaid", notes.trim())
                             setSaving(false)
-                            if (ok) onSaved("Aidat dönemi eklendi.") else err = "Kaydedilemedi."
+                            if (ok) {
+                                notes = ""
+                                err = ""
+                                onSaved("Aidat dönemi eklendi.")
+                            } else err = "Kaydedilemedi."
                         }
                     },
-                    enabled = !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.GoldDark),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Aidat Dönemi Ekle", fontWeight = FontWeight.Bold) }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -770,7 +906,9 @@ private fun IncomeAndDeductionFormCard(
 ) {
     val scope = rememberCoroutineScope()
     var sub by remember { mutableIntStateOf(0) } // 0=Maaş/KMH, 1=Ek Gelir, 2=Kesinti
-    var title by remember { mutableStateOf("Aylık Maaş") }
+    var payrollTitle by remember { mutableStateOf("Aylık Maaş") }
+    var extraTitle by remember { mutableStateOf("") }
+    var dedTitle by remember { mutableStateOf("") }
     var grossStr by remember { mutableStateOf("") }
     var dedStr by remember { mutableStateOf("") }
     var netStr by remember { mutableStateOf("") }
@@ -783,19 +921,25 @@ private fun IncomeAndDeductionFormCard(
     val dedCats = snapshot.deductionCategories.ifEmpty { listOf("Banka Kesintisi / Masraf") }
     var incCat by remember(incCats) { mutableStateOf(incCats.first()) }
     var repeatInc by remember { mutableStateOf(false) }
+    var repeatDed by remember { mutableStateOf(false) }
     var dedCat by remember(dedCats) { mutableStateOf(dedCats.first()) }
 
     DefterdarCard {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = sub == 0, onClick = { sub = 0; err = "" }, label = { Text("Maaş & KMH") })
-            FilterChip(selected = sub == 1, onClick = { sub = 1; title = ""; err = "" }, label = { Text("Ek Gelir") })
-            FilterChip(selected = sub == 2, onClick = { sub = 2; title = ""; err = "" }, label = { Text("Kesinti") })
+            FilterChip(selected = sub == 1, onClick = { sub = 1; err = "" }, label = { Text("Ek Gelir") })
+            FilterChip(selected = sub == 2, onClick = { sub = 2; err = "" }, label = { Text("Kesinti") })
         }
         Spacer(Modifier.height(10.dp))
 
         when (sub) {
             0 -> {
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Açıklama") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                val net = netStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                val dateOk = isValidIsoDate(entryDate.ifBlank { todayIso() })
+                val canSave = net > 0.0 && dateOk
+                OutlinedTextField(value = payrollTitle, onValueChange = { payrollTitle = it }, label = { Text("Açıklama") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                Spacer(Modifier.height(8.dp))
+                DateField(value = entryDate, onValueChange = { entryDate = it; err = "" }, label = "Tarih")
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = grossStr, onValueChange = { grossStr = it }, label = { Text("Hak Edilen") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
@@ -809,99 +953,117 @@ private fun IncomeAndDeductionFormCard(
                     OutlinedTextField(value = kmhStr, onValueChange = { kmhStr = it }, label = { Text("KMH Kesintisi") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(10.dp))
-                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp)
-                Button(
+                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                DefterdarPrimaryButton(
+                    text = "Maaş & KMH Kaydet",
+                    isLoading = isSaving,
+                    enabled = canSave,
+                    containerColor = DefterdarColors.Emerald,
                     onClick = {
-                        val net = netStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                        if (net <= 0.0) { err = "Net yatan tutarı girin."; return@Button }
-                        if (isSaving) return@Button
+                        val cleanDate = entryDate.ifBlank { todayIso() }.trim()
                         scope.launch {
                             setSaving(true)
                             val ok = DefterdarApi.addPayroll(
-                                todayIso(), title.ifBlank { "Aylık Maaş" },
+                                cleanDate, payrollTitle.ifBlank { "Aylık Maaş" },
                                 grossStr.replace(",", ".").toDoubleOrNull() ?: 0.0,
                                 dedStr.replace(",", ".").toDoubleOrNull() ?: 0.0,
-                                net, kmhStr.replace(",", ".").toDoubleOrNull() ?: 0.0, bank
+                                net, kmhStr.replace(",", ".").toDoubleOrNull() ?: 0.0, bank.trim()
                             )
                             setSaving(false)
-                            if (ok) { netStr = ""; onSaved("Maaş kaydedildi.") } else err = "Kaydedilemedi."
+                            if (ok) {
+                                grossStr = ""
+                                dedStr = ""
+                                netStr = ""
+                                kmhStr = "0"
+                                err = ""
+                                onSaved("Maaş kaydedildi.")
+                            } else err = "Kaydedilemedi."
                         }
                     },
-                    enabled = !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Emerald),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Maaş & KMH Kaydet", fontWeight = FontWeight.Bold) }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             1 -> {
-                OutlinedTextField(value = title, onValueChange = { title = it; err = "" }, label = { Text("Gelir Açıklaması *") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                val dateOk = isValidIsoDate(entryDate)
+                val canSave = extraTitle.isNotBlank() && amt > 0.0 && dateOk
+                OutlinedTextField(value = extraTitle, onValueChange = { extraTitle = it; err = "" }, label = { Text("Gelir Açıklaması *") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 ChoiceChips(incCats, incCat) { incCat = it }
                 Spacer(Modifier.height(8.dp))
                 DateField(entryDate, { entryDate = it; err = "" })
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = amountStr, onValueChange = { amountStr = it; err = "" }, label = { Text("Tutar *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 RepeatRow(repeatInc) { repeatInc = it }
-                Button(
+                Spacer(Modifier.height(6.dp))
+                DefterdarPrimaryButton(
+                    text = "Ek Gelir Kaydet",
+                    isLoading = isSaving,
+                    enabled = canSave,
+                    containerColor = DefterdarColors.Emerald,
                     onClick = {
-                        val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                        if (title.isBlank() || amt <= 0.0) { err = "Açıklama ve tutar girin."; return@Button }
-                        if (!com.example.defterdar.ui.isValidIsoDate(entryDate)) { err = "Tarih YYYY-AA-GG formatında olmalı."; return@Button }
-                        if (isSaving) return@Button
                         scope.launch {
                             setSaving(true)
-                            val ok = DefterdarApi.addIncome(entryDate.trim(), incCat, title.trim(), amt)
+                            val ok = DefterdarApi.addIncome(entryDate.trim(), incCat, extraTitle.trim(), amt)
                             if (ok && repeatInc) {
-                                DefterdarApi.createRecurring("income", title.trim(), amt, incCat, markAppliedDate = entryDate.trim())
+                                DefterdarApi.createRecurring("income", extraTitle.trim(), amt, incCat, markAppliedDate = entryDate.trim())
                                 repeatInc = false
                             }
                             setSaving(false)
-                            if (ok) { title = ""; amountStr = ""; onSaved("Ek gelir kaydedildi.") } else err = "Kaydedilemedi."
+                            if (ok) {
+                                extraTitle = ""
+                                amountStr = ""
+                                err = ""
+                                onSaved("Ek gelir kaydedildi.")
+                            } else err = "Kaydedilemedi."
                         }
                     },
-                    enabled = !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Ek Gelir Kaydet", fontWeight = FontWeight.Bold) }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
             else -> {
+                val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+                val dateOk = isValidIsoDate(entryDate)
+                val canSave = dedTitle.isNotBlank() && amt > 0.0 && dateOk
                 OutlinedTextField(value = bank, onValueChange = { bank = it }, label = { Text("Banka / Kurum") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                OutlinedTextField(value = title, onValueChange = { title = it; err = "" }, label = { Text("Kesinti Açıklaması *") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = dedTitle, onValueChange = { dedTitle = it; err = "" }, label = { Text("Kesinti Açıklaması *") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 ChoiceChips(dedCats, dedCat) { dedCat = it }
                 Spacer(Modifier.height(8.dp))
                 DateField(entryDate, { entryDate = it; err = "" })
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = amountStr, onValueChange = { amountStr = it; err = "" }, label = { Text("Tutar *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(10.dp))
-                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp)
-                RepeatRow(repeatInc) { repeatInc = it }
-                Button(
+                Spacer(Modifier.height(8.dp))
+                if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                RepeatRow(repeatDed) { repeatDed = it }
+                Spacer(Modifier.height(6.dp))
+                DefterdarPrimaryButton(
+                    text = "Kesintiyi Kaydet",
+                    isLoading = isSaving,
+                    enabled = canSave,
+                    containerColor = DefterdarColors.Coral,
                     onClick = {
-                        val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                        if (title.isBlank() || amt <= 0.0) { err = "Açıklama ve tutar girin."; return@Button }
-                        if (!com.example.defterdar.ui.isValidIsoDate(entryDate)) { err = "Tarih YYYY-AA-GG formatında olmalı."; return@Button }
-                        if (isSaving) return@Button
                         scope.launch {
                             setSaving(true)
-                            val ok = DefterdarApi.addBankDeduction(entryDate.trim(), dedCat, bank.ifBlank { "Banka" }, title.trim(), amt)
-                            if (ok && repeatInc) {
-                                DefterdarApi.createRecurring("deduction", title.trim(), amt, dedCat, bankName = bank.ifBlank { "Banka" }, markAppliedDate = entryDate.trim())
-                                repeatInc = false
+                            val ok = DefterdarApi.addBankDeduction(entryDate.trim(), dedCat, bank.ifBlank { "Banka" }, dedTitle.trim(), amt)
+                            if (ok && repeatDed) {
+                                DefterdarApi.createRecurring("deduction", dedTitle.trim(), amt, dedCat, bankName = bank.ifBlank { "Banka" }, markAppliedDate = entryDate.trim())
+                                repeatDed = false
                             }
                             setSaving(false)
-                            if (ok) { title = ""; amountStr = ""; onSaved("Kesinti kaydedildi.") } else err = "Kaydedilemedi."
+                            if (ok) {
+                                dedTitle = ""
+                                amountStr = ""
+                                err = ""
+                                onSaved("Kesinti kaydedildi.")
+                            } else err = "Kaydedilemedi."
                         }
                     },
-                    enabled = !isSaving,
-                    colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Coral),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                ) { Text("Kesintiyi Kaydet", fontWeight = FontWeight.Bold) }
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
@@ -919,9 +1081,11 @@ private fun DebtAndCardFormCard(
     var creditor by remember { mutableStateOf("") }
     var assetType by remember { mutableStateOf("gram_24") }
     var amountStr by remember { mutableStateOf("") }
+    var borrowDate by remember { mutableStateOf(todayIso()) }
     var notes by remember { mutableStateOf("") }
     var bankName by remember { mutableStateOf("") }
     var cardName by remember { mutableStateOf("") }
+    var cardDebtStr by remember { mutableStateOf("") }
     var minStr by remember { mutableStateOf("") }
     var dueDate by remember { mutableStateOf(todayIso()) }
     var err by remember { mutableStateOf("") }
@@ -934,6 +1098,9 @@ private fun DebtAndCardFormCard(
         Spacer(Modifier.height(10.dp))
 
         if (sub == 0) {
+            val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+            val dateOk = isValidIsoDate(borrowDate.ifBlank { todayIso() })
+            val canSave = creditor.isNotBlank() && amt > 0.0 && dateOk
             OutlinedTextField(value = creditor, onValueChange = { creditor = it; err = "" }, label = { Text("Alacaklı Kişi *") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -954,57 +1121,72 @@ private fun DebtAndCardFormCard(
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(value = amountStr, onValueChange = { amountStr = it; err = "" }, label = { Text("Miktar (Gram / Adet / Tutar) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
+            DateField(value = borrowDate, onValueChange = { borrowDate = it; err = "" }, label = "Alış Tarihi")
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(value = notes, onValueChange = { notes = it }, label = { Text("Not") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(10.dp))
-            if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp)
-            Button(
+            if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            DefterdarPrimaryButton(
+                text = "Borcu Kaydet",
+                isLoading = isSaving,
+                enabled = canSave,
+                containerColor = DefterdarColors.GoldDark,
                 onClick = {
-                    val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                    if (creditor.isBlank() || amt <= 0.0) { err = "Alacaklı ve miktar girin."; return@Button }
-                    if (isSaving) return@Button
+                    val cleanDate = borrowDate.ifBlank { todayIso() }.trim()
                     scope.launch {
                         setSaving(true)
                         val st = if (assetType in listOf("TRY", "usd", "eur")) "Elden Nakit / Döviz" else "Altın Borcu"
-                        val ok = DefterdarApi.addHandDebt(st, creditor.trim(), assetType, amt, todayIso(), notes.trim())
+                        val ok = DefterdarApi.addHandDebt(st, creditor.trim(), assetType, amt, cleanDate, notes.trim())
                         setSaving(false)
-                        if (ok) { creditor = ""; amountStr = ""; notes = ""; onSaved("Borç kaydedildi.") } else err = "Kaydedilemedi."
+                        if (ok) {
+                            creditor = ""
+                            amountStr = ""
+                            notes = ""
+                            err = ""
+                            onSaved("Borç kaydedildi.")
+                        } else err = "Kaydedilemedi."
                     }
                 },
-                enabled = !isSaving,
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.GoldDark),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) { Text("Borcu Kaydet", fontWeight = FontWeight.Bold) }
+                modifier = Modifier.fillMaxWidth()
+            )
         } else {
+            val amt = cardDebtStr.replace(",", ".").toDoubleOrNull() ?: 0.0
+            val dateOk = dueDate.isBlank() || isValidIsoDate(dueDate)
+            val canSave = bankName.isNotBlank() && cardName.isNotBlank() && amt > 0.0 && dateOk
             OutlinedTextField(value = bankName, onValueChange = { bankName = it; err = "" }, label = { Text("Banka *") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(value = cardName, onValueChange = { cardName = it; err = "" }, label = { Text("Kart Adı / Dönem *") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = amountStr, onValueChange = { amountStr = it; err = "" }, label = { Text("Dönem Borcu *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
+                OutlinedTextField(value = cardDebtStr, onValueChange = { cardDebtStr = it; err = "" }, label = { Text("Dönem Borcu *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
                 OutlinedTextField(value = minStr, onValueChange = { minStr = it }, label = { Text("Asgari") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.weight(1f))
             }
             Spacer(Modifier.height(8.dp))
-            OutlinedTextField(value = dueDate, onValueChange = { dueDate = it }, label = { Text("Son Ödeme (YYYY-AA-GG)") }, singleLine = true, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth())
+            DateField(value = dueDate, onValueChange = { dueDate = it; err = "" }, label = "Son Ödeme (YYYY-AA-GG)")
             Spacer(Modifier.height(10.dp))
-            if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp)
-            Button(
+            if (err.isNotEmpty()) Text(err, color = DefterdarColors.Coral, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            DefterdarPrimaryButton(
+                text = "Kredi Kartı Borcunu Kaydet",
+                isLoading = isSaving,
+                enabled = canSave,
+                containerColor = DefterdarColors.Coral,
                 onClick = {
-                    val amt = amountStr.replace(",", ".").toDoubleOrNull() ?: 0.0
-                    if (bankName.isBlank() || cardName.isBlank() || amt <= 0.0) { err = "Banka, kart adı ve borç tutarı girin."; return@Button }
-                    if (isSaving) return@Button
                     scope.launch {
                         setSaving(true)
                         val ok = DefterdarApi.addCreditCard(bankName.trim(), cardName.trim(), amt, minStr.replace(",", ".").toDoubleOrNull() ?: 0.0, dueDate.trim())
                         setSaving(false)
-                        if (ok) { bankName = ""; cardName = ""; amountStr = ""; minStr = ""; onSaved("Kredi kartı borcu kaydedildi.") } else err = "Kaydedilemedi."
+                        if (ok) {
+                            bankName = ""
+                            cardName = ""
+                            cardDebtStr = ""
+                            minStr = ""
+                            err = ""
+                            onSaved("Kredi kartı borcu kaydedildi.")
+                        } else err = "Kaydedilemedi."
                     }
                 },
-                enabled = !isSaving,
-                colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.Coral),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth().height(48.dp)
-            ) { Text("Kredi Kartı Borcunu Kaydet", fontWeight = FontWeight.Bold) }
+                modifier = Modifier.fillMaxWidth()
+            )
         }
     }
 }
@@ -1039,7 +1221,7 @@ private fun TogglePillButton(
         shape = RoundedCornerShape(12.dp),
         color = if (selected) activeColor else DefterdarColors.SurfaceSubtle,
         border = BorderStroke(1.dp, if (selected) activeColor else DefterdarColors.BorderHairline),
-        modifier = modifier.height(44.dp)
+        modifier = modifier.heightIn(min = 48.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(

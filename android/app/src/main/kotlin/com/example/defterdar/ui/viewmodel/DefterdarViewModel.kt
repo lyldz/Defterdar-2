@@ -19,10 +19,14 @@ data class DefterdarUiState(
     val isUnlocked: Boolean = false,
     val privacyMode: Boolean = false,
     val privacyInitialized: Boolean = false,
-    val activeTab: Int = 0, // 0=Bakiye, 1=Fişler, 2=+Ekle, 3=Faturalar, 4=Borçlar, 5=Ayarlar
+    val activeTab: Int = 0, // 0=Bakiye, 1=Harcamalar, 2=+Ekle, 3=Faturalar, 4=Borçlar, 5=Ayarlar
     val selectedCycleStart: String? = null,
     val initialExpenseScopeFilter: String = "",
-    val initialEntryMode: Int = 0,
+    val initialExpenseGroupFilter: String? = null,
+    val initialExpenseSearchQuery: String = "",
+    val expenseFilterNonce: Int = 0,
+    val initialEntryMode: Int = 0, // 0=Hızlı Harcama, 1=Fiş/PDF, 2=Fatura & Aidat, 3=Maaş & Gelir, 4=Borç & Kart
+    val entryModeNonce: Int = 0,
     val snapshot: LedgerSnapshot = LedgerSnapshot(),
     val isLoading: Boolean = false,
     val isRefreshing: Boolean = false,
@@ -135,15 +139,59 @@ class DefterdarViewModel : ViewModel() {
     }
 
     fun selectTab(tabIndex: Int) {
-        _uiState.update { it.copy(activeTab = tabIndex) }
+        _uiState.update { st ->
+            if (tabIndex == 2) {
+                st.copy(activeTab = 2, initialEntryMode = 0, entryModeNonce = st.entryModeNonce + 1)
+            } else {
+                st.copy(activeTab = tabIndex)
+            }
+        }
     }
 
     fun openExpensesWithScope(scope: String) {
-        _uiState.update { it.copy(activeTab = 1, initialExpenseScopeFilter = scope) }
+        _uiState.update {
+            it.copy(
+                activeTab = 1,
+                initialExpenseScopeFilter = scope,
+                initialExpenseGroupFilter = null,
+                initialExpenseSearchQuery = "",
+                expenseFilterNonce = it.expenseFilterNonce + 1
+            )
+        }
+    }
+
+    fun openExpensesWithGroup(groupId: String) {
+        _uiState.update {
+            it.copy(
+                activeTab = 1,
+                initialExpenseScopeFilter = "",
+                initialExpenseGroupFilter = groupId,
+                initialExpenseSearchQuery = "",
+                expenseFilterNonce = it.expenseFilterNonce + 1
+            )
+        }
+    }
+
+    fun openExpensesWithQuery(query: String) {
+        _uiState.update {
+            it.copy(
+                activeTab = 1,
+                initialExpenseScopeFilter = "",
+                initialExpenseGroupFilter = null,
+                initialExpenseSearchQuery = query,
+                expenseFilterNonce = it.expenseFilterNonce + 1
+            )
+        }
     }
 
     fun openEntryWithMode(mode: Int) {
-        _uiState.update { it.copy(activeTab = 2, initialEntryMode = mode) }
+        _uiState.update {
+            it.copy(
+                activeTab = 2,
+                initialEntryMode = mode.coerceIn(0, 4),
+                entryModeNonce = it.entryModeNonce + 1
+            )
+        }
     }
 
     fun selectCycle(cycleStart: String?) {

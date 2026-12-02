@@ -8,11 +8,11 @@ android {
   namespace = "com.example.defterdar"
   compileSdk = 36
   defaultConfig {
-    applicationId = "com.defterdar.app"
+    applicationId = "com.defterdar.app2"
     minSdk = 24
     targetSdk = 35
-    versionCode = 10110
-    versionName = "101.10"
+    versionCode = 10111
+    versionName = "101.11"
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

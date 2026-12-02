@@ -9,7 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -20,11 +19,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -32,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.defterdar.R
 import com.example.defterdar.data.DefterdarApi
+import com.example.defterdar.ui.components.DefterdarPrimaryButton
 import com.example.defterdar.ui.theme.DefterdarColors
 import kotlinx.coroutines.launch
 
@@ -128,7 +128,8 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
             ) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
-                    shadowElevation = 6.dp,
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, DefterdarColors.BorderHairline),
                     color = DefterdarColors.SurfaceCard
                 ) {
                     Image(
@@ -143,7 +144,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
 
                 Text(
-                    text = "Defterdar",
+                    text = "Defterdar 2",
                     fontSize = 26.sp,
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = (-0.5).sp,
@@ -265,13 +266,14 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                     horizontalArrangement = Arrangement.spacedBy(20.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Geri sil (Backspace)
                     Surface(
                         onClick = { onBackspaceTap() },
                         enabled = !isSubmitting && pin.isNotEmpty(),
                         shape = CircleShape,
                         color = Color.Transparent,
-                        modifier = Modifier.size(72.dp)
+                        modifier = Modifier
+                            .size(72.dp)
+                            .testTag("pin_backspace_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -289,14 +291,15 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                         onClick = { onDigitTap("0") }
                     )
 
-                    // Onayla (Check)
                     Surface(
                         onClick = { attemptLogin(pin) },
                         enabled = !isSubmitting && pin.isNotEmpty(),
                         shape = CircleShape,
                         color = if (pin.isNotEmpty()) DefterdarColors.BrandNavyDark else DefterdarColors.SurfaceSubtle,
-                        shadowElevation = if (pin.isNotEmpty()) 3.dp else 0.dp,
-                        modifier = Modifier.size(72.dp)
+                        shadowElevation = if (pin.isNotEmpty()) 2.dp else 0.dp,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .testTag("pin_submit_button")
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -310,7 +313,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                 }
             }
 
-            // Alt: Minimal Sunucu Bağlantısı bağlantısı
+            // Alt: Minimal Sunucu Bağlantısı bağlantısı (48dp erişilebilir yükseklik)
             Surface(
                 onClick = {
                     serverDraft = serverUrl
@@ -318,10 +321,13 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                 },
                 shape = RoundedCornerShape(999.dp),
                 color = DefterdarColors.SurfaceCard,
-                border = BorderStroke(1.dp, DefterdarColors.BorderHairline)
+                border = BorderStroke(1.dp, DefterdarColors.BorderHairline),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("pin_server_button")
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -329,11 +335,11 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                         painter = painterResource(id = R.drawable.ic_server),
                         contentDescription = null,
                         tint = DefterdarColors.InkSecondary,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = "Sunucu Bağlantısı",
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         color = DefterdarColors.InkSecondary
                     )
@@ -352,8 +358,11 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
         var serverErr by remember { mutableStateOf("") }
         var isTesting by remember { mutableStateOf(false) }
         var testSuccessMsg by remember { mutableStateOf("") }
+        val normalized = normalizeServerUrl(serverDraft)
+        val hasUrlErr = serverDraft.isNotBlank() && normalized == null
+
         ModalBottomSheet(
-            onDismissRequest = { showServerSheet = false },
+            onDismissRequest = { if (!isTesting) showServerSheet = false },
             containerColor = DefterdarColors.SurfaceCard,
             shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
@@ -381,6 +390,10 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                     value = serverDraft,
                     onValueChange = { serverDraft = it; serverErr = ""; testSuccessMsg = "" },
                     singleLine = true,
+                    isError = hasUrlErr,
+                    supportingText = if (hasUrlErr) {
+                        { Text("http:// veya https:// ile başlamalı", fontSize = 11.sp) }
+                    } else null,
                     label = { Text("Sunucu URL") },
                     placeholder = { Text("http://100.110.62.3:8765") },
                     shape = RoundedCornerShape(12.dp),
@@ -388,8 +401,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                 )
                 OutlinedButton(
                     onClick = {
-                        val valid = normalizeServerUrl(serverDraft)
-                        if (valid == null) {
+                        if (normalized == null) {
                             serverErr = "Geçerli bir adres girin (http:// veya https:// ile başlamalı)."
                             testSuccessMsg = ""
                         } else {
@@ -397,7 +409,7 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                                 isTesting = true
                                 serverErr = ""
                                 testSuccessMsg = ""
-                                val res = DefterdarApi.testConnection(valid)
+                                val res = DefterdarApi.testConnection(normalized)
                                 isTesting = false
                                 res.onSuccess { ms ->
                                     testSuccessMsg = "Bağlantı başarılı ($ms ms)"
@@ -407,14 +419,23 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                             }
                         }
                     },
-                    enabled = !isTesting,
+                    enabled = !isTesting && normalized != null,
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(44.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                 ) {
-                    Text(
-                        if (isTesting) "Bağlantı test ediliyor..." else "Bağlantıyı Test Et",
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    if (isTesting) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(14.dp),
+                            strokeWidth = 2.dp,
+                            color = DefterdarColors.BrandNavy
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Bağlantı test ediliyor...", fontWeight = FontWeight.SemiBold)
+                    } else {
+                        Text("Bağlantıyı Test Et", fontWeight = FontWeight.SemiBold)
+                    }
                 }
                 if (testSuccessMsg.isNotEmpty()) {
                     Text(testSuccessMsg, color = DefterdarColors.EmeraldDark, fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -428,29 +449,28 @@ fun PinLockScreen(onUnlockSuccess: () -> Unit) {
                 ) {
                     OutlinedButton(
                         onClick = { showServerSheet = false },
+                        enabled = !isTesting,
                         shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.weight(1f).height(48.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("Vazgeç", fontWeight = FontWeight.SemiBold)
                     }
-                    Button(
+                    DefterdarPrimaryButton(
+                        text = "Kaydet",
+                        enabled = normalized != null && !isTesting,
+                        containerColor = DefterdarColors.BrandNavyDark,
                         onClick = {
-                            val valid = normalizeServerUrl(serverDraft)
-                            if (valid == null) {
-                                serverErr = "Geçerli bir adres girin (http:// veya https:// ile başlamalı)."
-                            } else {
-                                serverUrl = valid
-                                DefterdarApi.baseUrl = valid
-                                prefs.edit().putString(KEY_SERVER_URL, valid).apply()
+                            if (normalized != null) {
+                                serverUrl = normalized
+                                DefterdarApi.baseUrl = normalized
+                                prefs.edit().putString(KEY_SERVER_URL, normalized).apply()
                                 showServerSheet = false
                             }
                         },
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = DefterdarColors.BrandNavyDark),
-                        modifier = Modifier.weight(1f).height(48.dp)
-                    ) {
-                        Text("Kaydet", fontWeight = FontWeight.Bold)
-                    }
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
@@ -469,10 +489,10 @@ private fun PinDigitButton(
         shape = CircleShape,
         color = DefterdarColors.SurfaceCard,
         border = BorderStroke(1.dp, DefterdarColors.BorderHairline),
-        shadowElevation = 2.dp,
+        shadowElevation = 1.dp,
         modifier = Modifier
             .size(72.dp)
-            .shadow(0.dp, CircleShape)
+            .testTag("pin_digit_$digit")
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(

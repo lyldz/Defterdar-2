@@ -60,6 +60,7 @@ data class ExpenseItem(
 
 data class AidatItem(
     val id: String,
+    val monthKey: String = "",
     val monthLabel: String,
     val amount: Double,
     val status: String,
@@ -472,6 +473,7 @@ object DefterdarApi {
                 val a = aidatArr.getJSONObject(idx)
                 AidatItem(
                     id = a.getString("id"),
+                    monthKey = a.optString("month_key", ""),
                     monthLabel = a.optString("month_label", ""),
                     amount = a.optDouble("amount", 500.0),
                     status = a.optString("status", "unpaid"),
